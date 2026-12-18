@@ -39,6 +39,7 @@
     (unwind-protect
         (with-temp-buffer
           (setq-local mode-line-format nil)
+          (setq-local truncate-lines t)
           (insert "First\nSecond\nThird")
           (goto-char 1)
           (set-window-buffer w (current-buffer))
@@ -389,6 +390,29 @@
       (rounded-ui-mode -1)
       (fido-vertical-mode -1)
       (fido-mode -1))))
+
+(ert-deftest rounded-ui-fixed-bottom-for-exact-fit-help ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
+  (let* ((frame (make-frame `((parent-frame . ,(selected-frame))
+                              (no-accept-focus . t) (minibuffer . nil)
+                              (width . 56) (height . 10))))
+         (w (frame-root-window frame)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local mode-line-format nil truncate-lines nil word-wrap t)
+          (insert (make-string 9 ?\n) (propertize "See the manual." 'face 'link))
+          (goto-char 1)
+          (set-window-buffer w (current-buffer))
+          (redisplay t)
+          (rounded-ui-mode 1)
+          (redisplay t)
+          (should (= (window-mode-line-height w) (1+ rounded-ui-radius)))
+          (should (= (window-body-height w t)
+                     (+ (* 10 (frame-char-height frame)) (1+ rounded-ui-radius))))
+          (rounded-ui-mode -1)
+          (should-not (window-parameter w 'mode-line-format)))
+      (rounded-ui-mode -1)
+      (delete-frame frame))))
 
 (ert-deftest rounded-ui-fixed-popup-bottom ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))

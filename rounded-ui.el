@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.4.3
+;; Version: 0.4.4
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -326,8 +326,8 @@
                                 (not (eq (overlay-get ov prop) value)))
                               (rounded-ui--state-edits state))))
         ;; A mode line raises the minimum frame height.  Keep inline
-        ;; edges for menus that already fit the viewport exactly.
-        (let ((inline (and popup (not (rounded-ui--state-footer state))
+        ;; edges only for non-wrapping menus that fit the viewport exactly.
+        (let ((inline (and popup truncate-lines (not (rounded-ui--state-footer state))
                            (equal (rounded-ui--size frame) (rounded-ui--state-expanded state))
                            (= (window-start w) (point-min))
                            (= (- (window-body-height w t) (* 2 cap))

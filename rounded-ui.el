@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.1.0
+;; Version: 0.2.0
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -28,7 +28,7 @@
 
 (cl-defstruct rounded-ui--state
   buffer margins applied fringes outside overlays key geometry rows size expanded
-  faces matte)
+  faces matte origin placed candidates original decorated)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
 
@@ -55,7 +55,44 @@
             (when cap
               (propertize " " 'display (funcall tile pad body))))))
 
+(defun rounded-ui--candidates ()
+  "Find a completion list displayed after the minibuffer cursor."
+  (cl-find-if
+   (lambda (ov)
+     (let ((text (overlay-get ov 'before-string)))
+       (and (= (overlay-start ov) (point-max))
+            (stringp text) (or (equal text " ") (string-prefix-p " \n" text))
+            (get-text-property 0 'cursor text))))
+   (overlays-in (point-max) (point-max))))
+
+(defun rounded-ui--restore-list (state)
+  (when-let* ((ov (rounded-ui--state-candidates state))
+              ((eq (overlay-get ov 'before-string)
+                   (rounded-ui--state-decorated state))))
+    (overlay-put ov 'before-string (rounded-ui--state-original state)))
+  (setf (rounded-ui--state-candidates state) nil
+        (rounded-ui--state-original state) nil
+        (rounded-ui--state-decorated state) nil))
+
+(defun rounded-ui--decorate-list (state ov side bottom)
+  (let* ((text (overlay-get ov 'before-string))
+         (start 0) parts decorated)
+    (while-let ((end (string-search "\n" text start)))
+      (push (substring text start (1+ end)) parts)
+      (setq start (1+ end))
+      (when (< start (length text)) (push side parts)))
+    (when (< start (length text))
+      (push (substring text start) parts)
+      (push "\n" parts))
+    (push bottom parts)
+    (setq decorated (apply #'concat (nreverse parts)))
+    (setf (rounded-ui--state-candidates state) ov
+          (rounded-ui--state-original state) text
+          (rounded-ui--state-decorated state) decorated)
+    (overlay-put ov 'before-string decorated)))
+
 (defun rounded-ui--clear (state)
+  (rounded-ui--restore-list state)
   (mapc #'delete-overlay (rounded-ui--state-overlays state))
   (setf (rounded-ui--state-overlays state) nil))
 
@@ -77,7 +114,11 @@
       (when (and (frame-parent frame)
                  (equal (rounded-ui--size frame) (rounded-ui--state-expanded state)))
         (pcase-let ((`(,width . ,height) (rounded-ui--state-size state)))
-          (set-frame-size frame width height t)))))
+          (set-frame-size frame width height t)))
+      (when (and (frame-parent frame)
+                 (equal (frame-position frame) (rounded-ui--state-placed state)))
+        (let ((pos (rounded-ui--state-origin state)))
+          (set-frame-position frame (car pos) (cdr pos))))))
   (remhash w rounded-ui--windows))
 
 (defun rounded-ui--put (w state pos prop str)
@@ -110,7 +151,7 @@
           (set-frame-size frame width height t)
           (setf (rounded-ui--state-expanded state) (rounded-ui--size frame)))))))
 
-(defun rounded-ui--draw (w state geometry)
+(defun rounded-ui--draw (w state geometry candidates)
   (rounded-ui--clear state)
   (unless (equal geometry (rounded-ui--state-geometry state))
     (pcase-let* ((`(,body ,pad ,h ,color ,bg ,outer . ,_) geometry)
@@ -129,12 +170,14 @@
                while (and (not (eobp)) (zerop (forward-line 1)) (bolp))
                unless (and (eobp) (not (window-minibuffer-p w)))
                do (rounded-ui--put w state (point) 'before-string side))
-      (when (eobp)
+      (cond
+       (candidates (rounded-ui--decorate-list state candidates side bottom))
+       ((eobp)
         (rounded-ui--put
          w state (point) 'after-string
          (if (and (bolp) (not (bobp)) (not (window-minibuffer-p w)))
              bottom
-           (concat (propertize " " 'cursor t) "\n" bottom)))))))
+           (concat (propertize " " 'cursor t) "\n" bottom))))))))
 
 (defun rounded-ui--blend (frame state outer)
   (unless (equal outer (rounded-ui--state-matte state))
@@ -175,12 +218,46 @@
       (setf (rounded-ui--state-applied state) m))
     (let* ((body (window-body-width w t))
            (geometry (list body (* cols cw) h color bg outer rounded-ui-radius rounded-ui-inset))
-           (key (list geometry (window-start w) (window-body-height w)
+           (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
+           (key (list geometry candidates (window-start w) (window-body-height w)
                       (point-min) (point-max) (buffer-chars-modified-tick))))
       (when (and (> body 16) (equal m (window-margins w))
-                 (not (equal key (rounded-ui--state-key state))))
-        (rounded-ui--draw w state geometry)
+                 (or (not (equal key (rounded-ui--state-key state)))
+                     (and candidates
+                          (not (eq (overlay-get candidates 'before-string)
+                                   (rounded-ui--state-decorated state))))))
+        (rounded-ui--draw w state geometry candidates)
         (setf (rounded-ui--state-key state) key)))))
+
+(defun rounded-ui--place (targets mini)
+  "Stack expanded TARGETS above MINI, starting with the lowest popup."
+  (let ((parent (and mini (window-frame mini)))
+        popups moved)
+    (dolist (w targets)
+      (let* ((frame (window-frame w))
+             (state (gethash w rounded-ui--windows)))
+        (when (and state (equal (rounded-ui--state-expanded state)
+                                (rounded-ui--size frame)))
+          (let ((pos (frame-position frame)))
+            (unless (equal pos (rounded-ui--state-placed state))
+              (setf (rounded-ui--state-origin state) pos))
+            (push (list (cdr (rounded-ui--state-origin state)) frame state) popups)))))
+    (pcase-dolist (`(,y ,frame ,state)
+                   (sort popups :key #'car :lessp #'>))
+      (let* ((x (car (rounded-ui--state-origin state)))
+             (right (+ x (frame-pixel-width frame)))
+             (height (frame-pixel-height frame))
+             (top y))
+        (when (and parent (eq parent (frame-parent frame)))
+          (setq top (min y (- (cadr (window-pixel-edges mini)) height)))
+          (pcase-dolist (`(,left ,edge ,above) moved)
+            (when (and (< x edge) (< left right))
+              (setq top (min top (- above height)))))
+          (setq top (max 0 top))
+          (when (< top y) (push (list x right top) moved)))
+        (unless (equal (frame-position frame) (cons x top))
+          (set-frame-position frame x top))
+        (setf (rounded-ui--state-placed state) (cons x top))))))
 
 (defun rounded-ui--sync (&rest _)
   (let (targets)
@@ -198,7 +275,8 @@
     (dolist (w targets)
       (when (and (display-graphic-p (window-frame w)) (image-type-available-p 'svg))
         (with-current-buffer (window-buffer w)
-          (rounded-ui--refresh w))))))
+          (rounded-ui--refresh w))))
+    (rounded-ui--place targets (active-minibuffer-window))))
 
 (defun rounded-ui--exit ()
   (let* ((w (active-minibuffer-window)) (state (gethash w rounded-ui--windows)))

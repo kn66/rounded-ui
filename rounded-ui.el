@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.5.0
+;; Version: 0.5.1
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -87,7 +87,9 @@
               (when cap
                 (if (> inset 0)
                     (rounded-ui--rule body h y color inset)
-                  (propertize " " 'display (funcall tile pad body))))))))
+                  ;; Overlay strings inherit decorations from the adjacent candidate.
+                  (propertize " " 'display (funcall tile pad body)
+                              'face '(:underline nil :strike-through nil :overline nil))))))))
 
 (defvar icomplete-overlay)
 (defvar icomplete-prospects-height)

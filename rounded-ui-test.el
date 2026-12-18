@@ -12,6 +12,16 @@
     (should (= 5 (rounded-ui--radius 22)))
     (should (= 10 (rounded-ui--padding 22 5)))))
 
+(ert-deftest rounded-ui-popup-edges-ignore-candidate-decoration ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
+  (let ((rounded-ui-radius 8))
+    (dolist (y '(0 18))
+      (let* ((row (rounded-ui--row 200 10 9 y "#333" "#fff" "#eee" 0 t t))
+             (face (get-text-property (1- (length row)) 'face row)))
+        (dolist (attribute '(:underline :strike-through :overline))
+          (should (plist-member face attribute))
+          (should-not (plist-get face attribute)))))))
+
 (ert-deftest rounded-ui-minibuffer ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
   (let* ((w (minibuffer-window))

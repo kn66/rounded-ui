@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.3.0
+;; Version: 0.3.1
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -248,9 +248,9 @@
         (setf (rounded-ui--state-key state) key)))))
 
 (defun rounded-ui--place (targets mini)
-  "Stack expanded TARGETS above MINI, starting with the lowest popup."
+  "Place expanded TARGETS above MINI, keeping adjacent popups together."
   (let ((parent (and mini (window-frame mini)))
-        popups moved)
+        popups placed)
     (dolist (w targets)
       (let* ((frame (window-frame w))
              (state (gethash w rounded-ui--windows)))
@@ -259,20 +259,28 @@
           (let ((pos (frame-position frame)))
             (unless (equal pos (rounded-ui--state-placed state))
               (setf (rounded-ui--state-origin state) pos))
-            (push (list (cdr (rounded-ui--state-origin state)) frame state) popups)))))
-    (pcase-dolist (`(,y ,frame ,state)
-                   (sort popups :key #'car :lessp #'>))
-      (let* ((x (car (rounded-ui--state-origin state)))
-             (right (+ x (frame-pixel-width frame)))
+            (push (list (rounded-ui--state-origin state) frame state) popups)))))
+    (pcase-dolist (`((,x . ,y) ,frame ,state)
+                   (sort popups :key #'car
+                         :lessp (lambda (a b)
+                                  (if (= (cdr a) (cdr b))
+                                      (< (car a) (car b))
+                                    (> (cdr a) (cdr b))))))
+      (let* ((width (frame-pixel-width frame))
+             (right (+ x width))
              (height (frame-pixel-height frame))
              (top y))
         (when (and parent (eq parent (frame-parent frame)))
           (setq top (min y (- (cadr (window-pixel-edges mini)) height)))
-          (pcase-dolist (`(,left ,edge ,above) moved)
+          (pcase-dolist (`(,left ,edge ,above ,origin-y) placed)
             (when (and (< x edge) (< left right))
-              (setq top (min top (- above height)))))
+              (if (and (= y origin-y) (< left x)
+                       (<= (+ edge width) (frame-pixel-width parent)))
+                  (setq x edge right (+ edge width) top (min top above))
+                (when (or (= y origin-y) (< above origin-y))
+                  (setq top (min top (- above height)))))))
           (setq top (max 0 top))
-          (when (< top y) (push (list x right top) moved)))
+          (push (list x right top y) placed))
         (unless (equal (frame-position frame) (cons x top))
           (set-frame-position frame x top))
         (setf (rounded-ui--state-placed state) (cons x top))))))

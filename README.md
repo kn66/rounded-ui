@@ -1,67 +1,118 @@
 # rounded-ui
 
-通常のミニバッファと単一ウィンドウの子フレームに、SVG の角丸枠と余白を表示します。入力と候補の描画は Emacs が行います。新しいフレームは作成しません。
+Give the active Emacs minibuffer and single-window child frames rounded SVG
+borders. Emacs still draws the text, completion candidates, and selection.
+`rounded-ui` uses the existing windows and creates no extra frames.
 
-![ミニバッファと子フレームの表示例](preview.png)
+![Rounded borders around the minibuffer and child frames](preview.png)
 
-## 導入
+## Installation
 
-SVG を表示できる GUI 版 Emacs 31.1 以降で使います。追加のパッケージは不要です。
-次の式を評価すると有効になります。常に使う場合は init.el に追加してください。
+Use graphical Emacs 31.1 or later with SVG support. All dependencies come
+with Emacs. Add this to your `init.el` and evaluate it or restart Emacs.
 
 ```elisp
-(add-to-list 'load-path (expand-file-name "~/Projects/rounded-ui"))
-(require 'rounded-ui)
-(rounded-ui-mode 1)
+(use-package rounded-ui
+  :if (version<= "31.1" emacs-version)
+  :ensure nil
+  :vc (:url "https://github.com/kn66/rounded-ui.git" :rev :newest)
+  :demand t
+  :config (rounded-ui-mode 1))
 ```
 
-`M-x rounded-ui-mode` で切り替えます。ミニバッファは `M-x` や `C-x C-f` などで入力中に装飾されます。通常のメッセージ表示は対象外です。
+On first use, `package-vc` installs the latest commit from the repository's
+default branch. To update, run `M-x package-vc-upgrade RET rounded-ui RET`
+and restart Emacs.
 
-## 補完候補の表示
+Try `M-x` or `C-x C-f` to see the border. Ordinary echo area messages stay
+unchanged. Run `M-x rounded-ui-mode` to toggle the mode.
 
-Emacs 標準の Fido Vertical と Icomplete Vertical、および Vertico で、件数、入力行、最後の候補までを一つの枠で囲みます。Fido と Icomplete では、ミニバッファの高さの上限から上下の枠に使う 2 行を確保します。候補や注釈の折り返しで下枠が収まらない場合は、ミニバッファの自動リサイズが有効な間、フレームの半分を限度に高さの上限を一時的に引き上げます。それでも収まらない場合は下枠が見切れます。候補はスクロールして選べます。候補を絞り込んでもミニバッファの高さが維持される場合は、空白部分まで側線を延ばします。自動で縮む設定では枠も一緒に縮みます。
+## Balanced minibuffer
 
-![Fido Vertical と Marginalia](fido.png)
+With Fido Vertical, Icomplete Vertical, or Vertico, one border surrounds the
+candidate count, input line, and full list of visible candidates. The border
+follows the minibuffer's height. If the window stays open at its original
+height as you filter candidates, the sides extend through the empty space.
+If the window shrinks, the border shrinks with it.
 
-## 子フレームの Minimal 表示
+![Fido Vertical candidates with Marginalia annotations](fido.png)
 
-子フレームの幅と横位置は呼び出し元が決めます。候補と説明の間に追加の間隔を設けません。以前の `rounded-ui-gap` は不要です。左右の側線は既存のマージンを使い、マージンがない側にはフレームの内側に 1 文字分を確保します。狭いウィンドウでは、長い候補の末尾が省略されたり、説明文の折り返しが変わったりする場合があります。
+Balanced spacing scales with the frame's line height. The vertical padding
+and corner radius each use 35% of the line height. Horizontal padding uses
+55%. At a line height of 22 px, this gives about 8 px above and below the
+text, 12 px on either side, and an 8 px corner radius.
 
-角丸は標準で横半径 6px の楕円弧です。縦半径は枠の高さに収めるため、横半径を変えても上下の枠は各 4px のままです。表示行で高さを使い切る場合は、最終行を隠さないように高さを合計 8px 増やします。入力行より上では下端を保ち、縦に並ぶ子フレームでは枠の増加分だけ位置を補正します。`rounded-ui-grow-child-frames` を nil にすると高さと位置を固定できますが、最終行や下枠が見切れることがあります。Vertico と Corfu はどちらも任意です。
+The top and bottom edges each occupy one line. Fido and Icomplete reserve
+these two lines within the minibuffer height limit. When candidates or
+annotations wrap and automatic resizing is enabled, `rounded-ui` can
+temporarily raise the limit to half the frame height. If the list still
+overflows, the bottom edge may be clipped. You can still scroll through
+the candidates.
 
-![Corfu の候補と説明](compact.png)
+## Minimal child frames
 
-## 調整
+The package that opens a child frame controls its width and horizontal
+position. `rounded-ui` adds no gap between the candidate list and the
+documentation popup. If you used `rounded-ui-gap` in an earlier version,
+you can remove it from your configuration. Corfu and Vertico are optional.
 
-`M-x customize-group RET rounded-ui RET` で変更できます。
+![Corfu candidates and documentation in adjacent child frames](compact.png)
 
-ミニバッファの Balanced ではフレームの行高を基準に、上下の余白と角丸半径を 35%、左右の余白を 55% に設定し、ピクセル単位で丸めます。行高 22px なら、上下 8px、左右 12px、角丸半径 8px が目安です。余白は文字の描画領域を基準にしています。
+The side borders use the existing margins. On a side with no margin,
+`rounded-ui` reserves one character column inside the frame. In narrow
+windows, long candidates may be truncated and documentation may wrap
+differently. Existing fringe widths stay intact so Corfu can display its
+scrollbar and selection inside the border.
 
-| 設定 | 初期値 | 効果 |
+The corners use elliptical arcs with a default horizontal radius of 6 px.
+Changing this radius leaves the top and bottom edges at 4 px each, or less
+for small fonts. When the text fills the frame, the frame can grow by up to
+8 px to keep the last line visible. Popups above the input line grow upward.
+Vertically stacked popups shift only to accommodate the added border height.
+
+## Customization
+
+Run `M-x customize-group RET rounded-ui RET`. All dimensions are in pixels.
+
+| Option or face | Default | Purpose |
 | --- | --- | --- |
-| `rounded-ui-radius` | nil | 自動計算。数値を指定するとミニバッファの角丸半径を固定します。 |
-| `rounded-ui-padding` | nil | 自動計算。数値でミニバッファの左右余白を固定できます。 |
-| `rounded-ui-inset` | nil | ミニバッファの枠の外側の余白を自動調整します。数値で指定することもできます。 |
-| `rounded-ui-child-radius` | 6 | 子フレームの角丸の横半径。1 文字幅未満に制限します。 |
-| `rounded-ui-grow-child-frames` | t | 行数に合わせて作られた子フレームを枠の分だけ拡張します。 |
-| `rounded-ui-border` | minibuffer-prompt を継承 | 前景色を枠線に使うフェイスです。 |
+| `rounded-ui-radius` | `nil` | Minibuffer corner radius. Use `nil` to scale with line height. |
+| `rounded-ui-padding` | `nil` | Horizontal padding inside the minibuffer border. Use `nil` for automatic spacing. |
+| `rounded-ui-inset` | `nil` | Space outside the minibuffer border. Use `nil` for automatic spacing. |
+| `rounded-ui-child-radius` | `6` | Horizontal corner radius for child frames, capped below one character width. |
+| `rounded-ui-grow-child-frames` | `t` | Allow tightly fitted child frames to grow vertically to accommodate the border. |
+| `rounded-ui-border` | Inherits `minibuffer-prompt` | The foreground color of this face sets the border color. |
 
-寸法の単位はピクセルです。ミニバッファでは上下の枠に各 1 行を使います。小さなフォントでは子フレームの上下の枠を 4px 未満に抑えます。枠の画像はウィンドウごとに保持し、幅や色などが変わったときに作り直します。
+If another package strictly manages frame geometry, set
+`rounded-ui-grow-child-frames` to `nil` to preserve height and position.
+The last line or bottom edge may then be clipped.
 
-## 表示上の制約
+## Display limitations
 
-- ミニバッファの四隅には透明マスクを使います。子フレームの角の外側には親フレームの背景色を使うため、背後の文字や半透明の背景とは色が異なることがあります。
-- 行ごとの余白に側線を描くため、折り返し、行ごとに異なる高さ、上記と異なる形式のオーバーレイが挿入した候補では線が途切れることがあります。
-- モードラインのない子フレームでは、説明文をスクロールしても下枠をウィンドウの下端に固定し、末尾の空白まで側線を延ばします。折り返しが有効な説明文では、本文がちょうど収まる場合も下枠を固定します。折り返しのない候補メニューで内容と枠がちょうど収まる場合は、1 行表示に戻せるよう本文と一緒に枠を描きます。既存のモードラインがある場合はそちらを優先するため、下枠が本文と一緒に動きます。
-- 説明と候補の合計が画面の高さを超えると、上端で重なることがあります。画面端にあるポップアップでは枠が切れることがあります。サイズを厳密に管理するアプリでは拡張を無効にできます。
-- ミニバッファでは文字幅未満の端数を枠の位置で調整します。子フレームでは既存のフリンジ幅を維持します。フォントやフリンジ幅によって左右の余白は目安と異なることがあります。Corfu のスクロールバーや選択表示は枠の内側に表示されます。幅が 16 ピクセルを超えるフリンジでは、上下の枠に隙間が生じることがあります。
+- Minibuffer corners use a transparency mask. Child frame corners use the
+  parent frame's background color, which may differ from text or translucent
+  backgrounds behind the popup.
+- Side borders are drawn in each line's margins. Wrapped lines, varying
+  line heights, or completion overlays with a different layout can leave
+  gaps. The minibuffer adjusts the border position for fractions of a
+  character width. Actual spacing varies with fonts and fringe widths.
+  Fringes wider than 16 px can leave gaps in the top and bottom edges.
+- In a child frame without a mode line, the bottom border stays at the
+  window edge as documentation scrolls. The sides extend through any blank
+  space at the end. This also applies when wrapped text fits exactly.
+  A non-wrapping menu that fits exactly draws the border with its text so
+  it can shrink to one row. An existing mode line takes priority, so the
+  bottom edge may scroll with the text.
+- If stacked popups exceed the available height, they may overlap near
+  the top of the parent frame. Borders near frame edges may be clipped.
 
-## テスト
+## Running the tests
 
-リポジトリ直下から GUI 版 Emacs を起動します。
+From the repository root, start graphical Emacs with the test suite loaded.
 
 ```sh
 emacs -Q -L . -l rounded-ui-test.el
 ```
 
-`M-x ert RET ^rounded-ui- RET` を実行してください。テストはミニバッファにキー入力を送り、一時的な子フレームを作成します。
+Run `M-x ert RET ^rounded-ui- RET`. The tests send keystrokes to the
+minibuffer and create temporary child frames.

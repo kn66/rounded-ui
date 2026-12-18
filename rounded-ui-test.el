@@ -93,10 +93,8 @@
             (should (eq 'image (car (get-text-property 2 'display (nth 3 rows)))))))
       (rounded-ui-mode -1))))
 
-(ert-deftest rounded-ui-stack-above-input ()
-  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)
-                    (> (frame-height) 19)))
-  (let ((parent (selected-frame)) frames buffers positions edges limit restored)
+(defun rounded-ui-test--popup-pair (beside)
+  (let ((parent (selected-frame)) frames buffers positions edges limit restored gap)
     (unwind-protect
         (minibuffer-with-setup-hook
             (lambda ()
@@ -105,9 +103,11 @@
                (lambda ()
                  (setq limit (cadr (window-pixel-edges (active-minibuffer-window))))
                  (dotimes (i 2)
-                   (let* ((top (- limit (* (- 7 (* 4 i)) (frame-char-height))))
+                   (let* ((rows (if (or beside (= i 1)) 3 7))
+                          (top (- limit (* rows (frame-char-height))))
+                          (x (if (and beside (zerop i)) (+ 20 (* 20 (frame-char-width))) 20))
                           (f (make-frame `((parent-frame . ,parent) (top . ,top)
-                                           (left . 20) (width . 20) (height . 3)
+                                           (left . ,x) (width . 20) (height . 3)
                                            (minibuffer . nil) (no-accept-focus . t))))
                           (b (generate-new-buffer " *rounded-test*")))
                      (push f frames)
@@ -122,6 +122,9 @@
               (run-at-time
                0.45 nil
                (lambda ()
+                 (setq gap (- (car (frame-position (cadr frames)))
+                              (car (frame-position (car frames)))
+                              (frame-pixel-width (car frames))))
                  (setq edges (mapcar (lambda (f)
                                        (let ((y (cdr (frame-position f))))
                                          (cons y (+ y (frame-pixel-height f)))))
@@ -135,8 +138,22 @@
       (mapc #'kill-buffer buffers))
     (should (= 2 (length edges)))
     (should (<= (cdar edges) limit))
-    (should (<= (cdr (cadr edges)) (caar edges)))
+    (if beside
+        (progn
+          (should (>= gap 0))
+          (should (= (caadr edges) (caar edges))))
+      (should (<= (cdr (cadr edges)) (caar edges))))
     (should (equal positions restored))))
+
+(ert-deftest rounded-ui-stack-above-input ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)
+                    (> (frame-height) 19)))
+  (rounded-ui-test--popup-pair nil))
+
+(ert-deftest rounded-ui-side-by-side ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)
+                    (> (frame-height) 19) (> (frame-width) 55)))
+  (rounded-ui-test--popup-pair t))
 
 (ert-deftest rounded-ui-fido-vertical ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))

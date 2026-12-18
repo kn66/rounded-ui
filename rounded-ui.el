@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.3.2
+;; Version: 0.4.0
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -44,15 +44,29 @@
 (defun rounded-ui--margin (area image)
   (propertize " " 'display (list (list 'margin area) image)))
 
+(defun rounded-ui--rule (body h y color inset)
+  (let* ((s (svg-create body 1))
+         (rise (- (/ (1- h) 2) (if (zerop y) inset (- h 1 inset)))))
+    (svg-rectangle s 0 0 body 1 :fill color)
+    (propertize " " 'display
+                (list (list 'raise (/ (float rise) h))
+                      (svg-image s :ascent 'center :scale 1)))))
+
 (defun rounded-ui--row (body pad h y color bg outer inset &optional cap)
   (let* ((width (+ body pad pad))
          (height (* 3 h))
          (tile (lambda (x w)
                  (rounded-ui--tile width height x y w h color bg outer inset cap))))
-    (concat (rounded-ui--margin 'left-margin (funcall tile 0 pad))
-            (rounded-ui--margin 'right-margin (funcall tile (+ pad body) pad))
-            (when cap
-              (propertize " " 'display (funcall tile pad body))))))
+    (if (and (not cap) (> inset 0))
+        (concat (rounded-ui--margin 'left-margin (funcall tile 0 1))
+                (rounded-ui--margin 'right-margin `(space :width (,(1- pad))))
+                (rounded-ui--margin 'right-margin (funcall tile (1- width) 1)))
+      (concat (rounded-ui--margin 'left-margin (funcall tile 0 pad))
+              (rounded-ui--margin 'right-margin (funcall tile (+ pad body) pad))
+              (when cap
+                (if (> inset 0)
+                    (rounded-ui--rule body h y color inset)
+                  (propertize " " 'display (funcall tile pad body))))))))
 
 (defvar icomplete-overlay)
 (defvar icomplete-prospects-height)
@@ -84,7 +98,7 @@
       (overlay-put ov prop original)))
   (setf (rounded-ui--state-edits state) nil))
 
-(defun rounded-ui--decorate-list (state candidates side bottom)
+(defun rounded-ui--decorate-list (w state candidates side bottom)
   (pcase-let* ((`(,ov . ,prop) candidates)
                (text (overlay-get ov prop))
                (start 0) (parts nil))
@@ -95,8 +109,14 @@
     (when (< start (length text))
       (push (substring text start) parts)
       (push "\n" parts))
-    (push bottom parts)
-    (rounded-ui--edit state ov prop (apply #'concat (nreverse parts)))))
+    (let ((prefix (apply #'concat (nreverse parts))))
+      (rounded-ui--edit state ov prop (concat prefix bottom))
+      (let* ((space (- (window-body-height w t) (cdr (window-text-pixel-size w))))
+             (rows (1- (/ space (frame-char-height (window-frame w))))))
+        (when (and (> rows 0) (not (eq resize-mini-windows t)))
+          (rounded-ui--edit state ov prop
+                            (concat prefix (apply #'concat (make-list rows (concat side "\n")))
+                                    bottom)))))))
 
 (defun rounded-ui--clear (state)
   (rounded-ui--restore-list state)
@@ -186,7 +206,7 @@
                unless (and (eobp) (not (window-minibuffer-p w)))
                do (rounded-ui--put w state (point) 'before-string side))
       (cond
-       (candidates (rounded-ui--decorate-list state candidates side bottom))
+       (candidates (rounded-ui--decorate-list w state candidates side bottom))
        ((eobp)
         (rounded-ui--put
          w state (point) 'after-string
@@ -238,7 +258,7 @@
            (geometry (list body (* cols cw) h color bg outer inset cap rounded-ui-radius))
            (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
            (key (list (buffer-chars-modified-tick) geometry candidates
-                      (window-start w) (window-body-height w) (point-min) (point-max))))
+                      (window-start w) (window-body-height w t) (point-min) (point-max))))
       (when (and (> body 16) (equal m (window-margins w))
                  (or (not (equal key (rounded-ui--state-key state)))
                      (cl-some (pcase-lambda (`(,ov ,prop ,_ ,value))
@@ -269,18 +289,21 @@
       (let* ((width (frame-pixel-width frame))
              (right (+ x width))
              (height (frame-pixel-height frame))
+             (bottom (+ y height (- (cdr (rounded-ui--state-size state))
+                                    (cdr (rounded-ui--state-expanded state)))))
              (top y))
         (when (and parent (eq parent (frame-parent frame)))
           (setq top (min y (- (cadr (window-pixel-edges mini)) height)))
-          (pcase-dolist (`(,left ,edge ,above ,origin-y) placed)
+          (pcase-dolist (`(,left ,edge ,above ,origin-y ,below ,origin-bottom) placed)
             (when (and (< x edge) (< left right))
-              (if (and (= y origin-y) (< left x)
+              (if (and (or (= y origin-y) (= bottom origin-bottom)) (< left x)
                        (<= (+ edge width) (frame-pixel-width parent)))
-                  (setq x edge right (+ edge width) top (min top above))
+                  (setq x edge right (+ edge width)
+                        top (min top (if (= y origin-y) above (- below height))))
                 (when (or (= y origin-y) (< above origin-y))
                   (setq top (min top (- above height)))))))
           (setq top (max 0 top))
-          (push (list x right top y) placed))
+          (push (list x right top y (+ top height) bottom) placed))
         (unless (equal (frame-position frame) (cons x top))
           (set-frame-position frame x top))
         (setf (rounded-ui--state-placed state) (cons x top))))))

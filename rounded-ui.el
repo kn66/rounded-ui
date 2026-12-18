@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.4.2
+;; Version: 0.4.3
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -28,7 +28,7 @@
 
 (cl-defstruct rounded-ui--state
   buffer margins applied fringes outside overlays key geometry rows size expanded
-  faces matte origin placed edits prospects mini-limit)
+  faces matte origin placed edits prospects mini-limit footer)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
 
@@ -158,6 +158,9 @@
     (let ((m (rounded-ui--state-margins state)))
       (set-window-margins w (car m) (cdr m))))
   (when (window-live-p w)
+    (when-let* ((footer (rounded-ui--state-footer state))
+                ((eq (window-parameter w 'mode-line-format) (cdr footer))))
+      (set-window-parameter w 'mode-line-format (car footer)))
     (when (equal (window-fringes w) (rounded-ui--state-outside state))
       (apply #'set-window-fringes w (rounded-ui--state-fringes state)))
     (let ((frame (window-frame w)))
@@ -189,7 +192,9 @@
 (defun rounded-ui--fit (w state pad h cap)
   (let* ((frame (window-frame w))
          (size (rounded-ui--size frame))
-         (rows (window-body-height w))
+         (rows (if (rounded-ui--state-footer state)
+                   (/ (window-pixel-height w) h)
+                 (window-body-height w)))
          (lines (and rounded-ui-grow-child-frames (frame-parent frame)
                      (not (window-minibuffer-p w))
                      (not (equal size (rounded-ui--state-expanded state)))
@@ -208,13 +213,28 @@
             (set-frame-size frame width height t))
           (setf (rounded-ui--state-expanded state) (rounded-ui--size frame)))))))
 
+(defun rounded-ui--footer (w state cap color bg outer)
+  "Pin the bottom edge to W without replacing an existing mode line."
+  (let* ((old (window-parameter w 'mode-line-format))
+         (saved (rounded-ui--state-footer state)))
+    (when (or (and saved (eq old (cdr saved)))
+              (and (not saved) (or (eq old 'none) (not (or old mode-line-format)))))
+      (let* ((width (window-pixel-width w))
+             (image (rounded-ui--tile width (* 3 cap) 0 (* 2 cap) width cap
+                                      color bg outer 0 t))
+             (line (list (propertize " " 'display image
+                                     'face '(:height 1 :box nil :underline nil :overline nil)))))
+        (set-window-parameter w 'mode-line-format line)
+        (setf (rounded-ui--state-footer state) (cons (if saved (car saved) old) line))))))
+
 (defun rounded-ui--draw (w state geometry candidates)
   (rounded-ui--clear state)
   (unless (equal geometry (rounded-ui--state-geometry state))
-    (pcase-let* ((`(,body ,pad ,h ,color ,bg ,outer ,inset ,cap ,popup . ,_) geometry)
+    (pcase-let* ((`(,fixed ,body ,pad ,h ,color ,bg ,outer ,inset ,cap ,popup . ,_) geometry)
                  (top (rounded-ui--row body pad cap 0 color bg outer inset t popup))
                  (side (rounded-ui--row body pad h h color bg outer inset))
                  (bottom (rounded-ui--row body pad cap (* 2 cap) color bg outer inset t popup)))
+      (when fixed (rounded-ui--footer w state cap color bg outer))
       (setf (rounded-ui--state-geometry state) geometry
             (rounded-ui--state-rows state)
             (list (concat top (propertize "\n" 'line-height (list cap) 'face '(:height 1)) side)
@@ -226,12 +246,22 @@
           (rounded-ui--edit state (car candidates) 'before-string
                             (concat top (overlay-get (car candidates) 'before-string)))
         (rounded-ui--put w state (point) 'before-string top))
+      (when (and (rounded-ui--state-footer state) (not truncate-lines) (not wrap-prefix))
+        (let ((ov (make-overlay (point) (point-max))))
+          (overlay-put ov 'window w)
+          (overlay-put ov 'wrap-prefix side)
+          (push ov (rounded-ui--state-overlays state))))
       (cl-loop repeat (window-body-height w)
                while (and (not (eobp)) (zerop (forward-line 1)) (bolp))
                unless (and (eobp) (not (window-minibuffer-p w)))
                do (rounded-ui--put w state (point) 'before-string side))
       (cond
        (candidates (rounded-ui--decorate-list w state candidates side bottom))
+       ((and (eobp) (rounded-ui--state-footer state))
+        (rounded-ui--put w state (point) 'after-string
+                         (concat (unless (and (bolp) (not (bobp))) "\n")
+                                 (apply #'concat (make-list (window-body-height w)
+                                                            (concat side "\n"))))))
        ((eobp)
         (rounded-ui--put
          w state (point) 'after-string
@@ -285,7 +315,8 @@
       (set-window-margins w cols cols)
       (setf (rounded-ui--state-applied state) m))
     (let* ((body (window-body-width w t))
-           (geometry (list body (* cols cw) h color bg outer inset cap popup rounded-ui-radius))
+           (geometry (list body (* cols cw) h color bg outer inset cap popup
+                           rounded-ui-radius (window-pixel-width w)))
            (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
            (key (list (buffer-chars-modified-tick) geometry candidates
                       (window-start w) (window-body-height w t) (point-min) (point-max))))
@@ -294,7 +325,14 @@
                      (cl-some (pcase-lambda (`(,ov ,prop ,_ ,value))
                                 (not (eq (overlay-get ov prop) value)))
                               (rounded-ui--state-edits state))))
-        (rounded-ui--draw w state geometry candidates)
+        ;; A mode line raises the minimum frame height.  Keep inline
+        ;; edges for menus that already fit the viewport exactly.
+        (let ((inline (and popup (not (rounded-ui--state-footer state))
+                           (equal (rounded-ui--size frame) (rounded-ui--state-expanded state))
+                           (= (window-start w) (point-min))
+                           (= (- (window-body-height w t) (* 2 cap))
+                              (* h (max 1 (count-lines (point-min) (point-max))))))))
+          (rounded-ui--draw w state (cons (and popup (not inline)) geometry) candidates))
         (setf (rounded-ui--state-key state) key)))))
 
 (defun rounded-ui--place (targets mini)
@@ -401,6 +439,7 @@
   (when (rounded-ui--popup-p (window-frame w) w)
     (let ((state (gethash w rounded-ui--windows)))
       (unless (and state (eq (current-buffer) (rounded-ui--state-buffer state))
+                   (equal (window-start w) (nth 3 (rounded-ui--state-key state)))
                    (eql (buffer-chars-modified-tick) (car (rounded-ui--state-key state))))
         (rounded-ui--sync)))))
 

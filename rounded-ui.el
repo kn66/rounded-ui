@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.4.0
+;; Version: 0.4.1
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -33,13 +33,15 @@
 (defvar rounded-ui-mode)
 
 (defun rounded-ui--tile (width height x y w h color bg outer inset cap)
-  (let* ((radius (min rounded-ui-radius (- h inset 1)))
+  (let* ((mask (and cap (> inset 0)))
+         (radius (min rounded-ui-radius (- h inset 1)))
          (svg (svg-create w h :viewBox (format "%d %d %d %d" x y w h))))
-    (svg-rectangle svg x y w h :fill outer)
+    (unless mask (svg-rectangle svg x y w h :fill outer))
     (svg-rectangle svg 0.5 (+ inset 0.5) (1- width)
                    (- height (* inset 2) 1)
-                   :rx radius :ry radius :fill bg :stroke color :stroke-width 1)
-    (svg-image svg :ascent (if (and cap (zerop inset)) 100 'center) :scale 1)))
+                   :rx radius :ry radius :fill (if mask "none" bg) :stroke color :stroke-width 1)
+    (svg-image svg :ascent (if (and cap (zerop inset)) 100 'center)
+               :mask (and mask 'heuristic) :scale 1)))
 
 (defun rounded-ui--margin (area image)
   (propertize " " 'display (list (list 'margin area) image)))
@@ -268,19 +270,25 @@
         (setf (rounded-ui--state-key state) key)))))
 
 (defun rounded-ui--place (targets mini)
-  "Place expanded TARGETS above MINI, keeping adjacent popups together."
+  "Keep neighboring TARGETS together and clear of MINI."
   (let ((parent (and mini (window-frame mini)))
         popups placed)
     (dolist (w targets)
       (let* ((frame (window-frame w))
-             (state (gethash w rounded-ui--windows)))
-        (when (and state (equal (rounded-ui--state-expanded state)
-                                (rounded-ui--size frame)))
+             (state (gethash w rounded-ui--windows))
+             (expanded (and state (equal (rounded-ui--state-expanded state)
+                                         (rounded-ui--size frame))))
+             (size (and expanded (rounded-ui--state-size state))))
+        (when (and state (frame-parent frame) (not (window-minibuffer-p w))
+                   (or expanded (not mini)))
           (let ((pos (frame-position frame)))
             (unless (equal pos (rounded-ui--state-placed state))
               (setf (rounded-ui--state-origin state) pos))
-            (push (list (rounded-ui--state-origin state) frame state) popups)))))
-    (pcase-dolist (`((,x . ,y) ,frame ,state)
+            (push (list (rounded-ui--state-origin state) frame state
+                        (if size (- (frame-text-width frame) (car size)) 0)
+                        (if size (- (frame-text-height frame) (cdr size)) 0))
+                  popups)))))
+    (pcase-dolist (`((,x . ,y) ,frame ,state ,dx ,dy)
                    (sort popups :key #'car
                          :lessp (lambda (a b)
                                   (if (= (cdr a) (cdr b))
@@ -289,9 +297,30 @@
       (let* ((width (frame-pixel-width frame))
              (right (+ x width))
              (height (frame-pixel-height frame))
-             (bottom (+ y height (- (cdr (rounded-ui--state-size state))
-                                    (cdr (rounded-ui--state-expanded state)))))
+             (bottom (+ y height (- dy)))
              (top y))
+        (unless mini
+          (let* ((owner (frame-parent frame))
+                 (max-x (- (frame-pixel-width owner) width))
+                 (max-y (- (frame-pixel-height owner) height))
+                 (adjust (> dx 0)))
+            (pcase-dolist (`((,px . ,py) ,peer ,_ ,pdx ,pdy) popups)
+              (when (and (not (eq frame peer)) (eq owner (frame-parent peer))
+                         (/= x px)
+                         (or (> dx 0) (> pdx 0)))
+                (let* ((pw (frame-pixel-width peer))
+                       (ph (frame-pixel-height peer))
+                       (gap (if (< x px) (- (+ px dx) right) (- (+ x pdx) px pw))))
+                  (when (and (<= (- (frame-char-width frame)) gap)
+                             (< gap (max dx pdx))
+                             (or (= y py) (= bottom (+ py ph (- pdy)))))
+                    (setq adjust t
+                          x (if (< x px) (min x (- max-x pw)) (max x (+ px pw)))
+                          top (if (= y py) (min y (- (frame-pixel-height owner) ph))
+                                (- bottom height)))))))
+            (when adjust
+              (setq x (max 0 (min x max-x))
+                    top (max 0 (min top max-y))))))
         (when (and parent (eq parent (frame-parent frame)))
           (setq top (min y (- (cadr (window-pixel-edges mini)) height)))
           (pcase-dolist (`(,left ,edge ,above ,origin-y ,below ,origin-bottom) placed)

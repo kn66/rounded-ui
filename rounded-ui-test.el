@@ -121,7 +121,7 @@
                              '(margin right-margin))))
             (should (string-suffix-p "First" (nth 1 rows)))
             (should (string-suffix-p "Second" (nth 2 rows)))
-            (should (eq 'image (car (get-text-property 2 'display (nth 3 rows)))))))
+            (should (memq 'image (flatten-tree (get-text-property 2 'display (nth 3 rows)))))))
       (rounded-ui-mode -1))))
 
 (defun rounded-ui-test--popup-pair (beside)
@@ -134,11 +134,12 @@
                (lambda ()
                  (setq limit (cadr (window-pixel-edges (active-minibuffer-window))))
                  (dotimes (i 2)
-                   (let* ((rows (if (or beside (= i 1)) 3 7))
+                   (let* ((tall (and (eq beside 'bottom) (zerop i)))
+                          (rows (cond (tall 6) ((or beside (= i 1)) 3) (t 7)))
                           (top (- limit (* rows (frame-char-height))))
                           (x (if (and beside (zerop i)) (+ 20 (* 20 (frame-char-width))) 20))
                           (f (make-frame `((parent-frame . ,parent) (top . ,top)
-                                           (left . ,x) (width . 20) (height . 3)
+                                           (left . ,x) (width . 20) (height . ,(if tall 6 3))
                                            (minibuffer . nil) (no-accept-focus . t))))
                           (b (generate-new-buffer " *rounded-test*")))
                      (push f frames)
@@ -146,8 +147,13 @@
                      (with-current-buffer b
                        (setq-local mode-line-format nil)
                        (insert "First\nSecond\nThird")
+                       (when tall (insert "\nFourth\nFifth\nSixth"))
                        (goto-char 1))
                      (set-window-buffer (frame-root-window f) b)))
+                 (when (eq beside 'bottom)
+                   (dolist (f frames)
+                     (set-frame-position f (car (frame-position f))
+                                         (- limit (frame-pixel-height f)))))
                  (setq positions (mapcar #'frame-position frames))
                  (rounded-ui-mode 1)))
               (run-at-time
@@ -172,7 +178,9 @@
     (if beside
         (progn
           (should (>= gap 0))
-          (should (= (caadr edges) (caar edges))))
+          (if (eq beside 'bottom)
+              (should (= (cdadr edges) (cdar edges)))
+            (should (= (caadr edges) (caar edges)))))
       (should (<= (cdr (cadr edges)) (caar edges))))
     (should (equal positions restored))))
 
@@ -185,6 +193,11 @@
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)
                     (> (frame-height) 19) (> (frame-width) 55)))
   (rounded-ui-test--popup-pair t))
+
+(ert-deftest rounded-ui-bottom-aligned ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)
+                    (> (frame-height) 19) (> (frame-width) 55)))
+  (rounded-ui-test--popup-pair 'bottom))
 
 (ert-deftest rounded-ui-fido-vertical ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
@@ -213,7 +226,36 @@
             (dolist (row rows)
               (should (equal (car (get-text-property 0 'display row)) '(margin left-margin)))
               (should (equal (car (get-text-property 1 'display row)) '(margin right-margin))))
-            (should (eq (car (get-text-property 2 'display (car (last rows)))) 'image))))
+            (should (memq 'image (flatten-tree (get-text-property 2 'display (car (last rows))))))))
+      (rounded-ui-mode -1)
+      (fido-vertical-mode -1)
+      (fido-mode -1))))
+
+(ert-deftest rounded-ui-fido-keeps-window-bottom ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
+  (let ((resize-mini-windows 'grow-only)
+        (choices (mapcar (lambda (i) (format "test-%02d" i)) (number-sequence 1 30)))
+        initial narrowed height)
+    (unwind-protect
+        (progn
+          (fido-vertical-mode 1)
+          (rounded-ui-mode 1)
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (run-at-time 0.25 nil
+                             (lambda ()
+                               (setq initial (window-body-height (active-minibuffer-window))
+                                     unread-command-events '(?0 ?1))))
+                (run-at-time 0.55 nil
+                             (lambda ()
+                               (setq narrowed (overlay-get icomplete-overlay 'after-string)
+                                     height (window-body-height (active-minibuffer-window))
+                                     unread-command-events '(13)))))
+            (completing-read "Test: " choices nil t "test-"))
+          (should (equal height initial))
+          (should (string-match-p "test-01" narrowed))
+          (should-not (string-match-p "test-02" narrowed))
+          (should (= height (+ 2 (cl-count ?\n narrowed)))))
       (rounded-ui-mode -1)
       (fido-vertical-mode -1)
       (fido-mode -1))))

@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.4.4
+;; Version: 0.5.0
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -11,14 +11,17 @@
 (require 'svg)
 
 (defgroup rounded-ui nil "Decorate transient windows." :group 'frames)
-(defcustom rounded-ui-radius 8
-  "Corner radius in pixels, limited to fit the line height."
-  :type 'natnum)
-(defcustom rounded-ui-padding 10
-  "Minimum horizontal padding in pixels, rounded up to whole columns."
-  :type 'natnum)
-(defcustom rounded-ui-inset 8
-  "Space outside the minibuffer border in pixels."
+(defcustom rounded-ui-radius nil
+  "Corner radius in pixels, or nil for 35% of the line height."
+  :type '(choice (const :tag "Automatic" nil) natnum))
+(defcustom rounded-ui-padding nil
+  "Horizontal padding in pixels, or nil for 55% of the line height."
+  :type '(choice (const :tag "Automatic" nil) natnum))
+(defcustom rounded-ui-inset nil
+  "Outer minibuffer inset in pixels, or nil for balanced vertical padding."
+  :type '(choice (const :tag "Automatic" nil) natnum))
+(defcustom rounded-ui-gap 4
+  "Gap in pixels between adjacent child frames."
   :type 'natnum)
 (defcustom rounded-ui-grow-child-frames t
   "Allow tightly sized single-window popups to grow to fit the border."
@@ -31,6 +34,12 @@
   faces matte origin placed edits prospects mini-limit footer)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
+
+(defun rounded-ui--radius (height)
+  (min (1- height) (or rounded-ui-radius (round (* 0.35 height)))))
+
+(defun rounded-ui--padding (height radius)
+  (max (1+ radius) (or rounded-ui-padding (round (* 0.55 height)))))
 
 (defun rounded-ui--tile (width height x y w h color bg outer inset cap)
   (let* ((mask (and cap (> inset 0)))
@@ -57,16 +66,19 @@
 (define-fringe-bitmap 'rounded-ui-top [#xffff] 1 16 'top)
 (define-fringe-bitmap 'rounded-ui-bottom [#xffff] 1 16 'bottom)
 
-(defun rounded-ui--row (body pad h y color bg outer inset &optional cap popup)
-  (let* ((width (+ body pad pad))
+(defun rounded-ui--row (body pad h y color bg outer inset &optional cap popup shift)
+  (let* ((shift (or shift 0))
+         (width (+ body pad pad))
          (height (* 3 h))
          (tile (lambda (x w)
                  (rounded-ui--tile width height x y w h color bg outer inset cap))))
     (if (and (not cap) (> inset 0))
-        (concat (rounded-ui--margin 'left-margin (funcall tile 0 1))
+        (concat (rounded-ui--margin 'left-margin
+                                    (if (> shift 0) `(space :width (,shift)) (funcall tile 0 1)))
                 (rounded-ui--margin 'right-margin `(space :width (,(1- pad))))
+                (when (> shift 0) (rounded-ui--margin 'left-margin (funcall tile 0 1)))
                 (rounded-ui--margin 'right-margin (funcall tile (1- width) 1)))
-      (concat (rounded-ui--margin 'left-margin (funcall tile 0 pad))
+      (concat (rounded-ui--margin 'left-margin (funcall tile (- shift) (+ shift pad)))
               (rounded-ui--margin 'right-margin (funcall tile (+ pad body) pad))
               (when (and popup cap)
                 (let ((bitmap (if (zerop y) 'rounded-ui-top 'rounded-ui-bottom)))
@@ -189,7 +201,7 @@
 (defun rounded-ui--size (frame)
   (cons (frame-text-width frame) (frame-text-height frame)))
 
-(defun rounded-ui--fit (w state pad h cap)
+(defun rounded-ui--fit (w state extra-width h cap)
   (let* ((frame (window-frame w))
          (size (rounded-ui--size frame))
          (rows (if (rounded-ui--state-footer state)
@@ -203,7 +215,7 @@
                        (forward-line rows)
                        (when (eobp) (max 1 (count-lines (point-min) (point-max))))))))
     (when (and lines (<= (1- rows) lines rows))
-      (let ((width (+ (car size) (* 2 pad)))
+      (let ((width (+ (car size) extra-width))
             (height (+ (cdr size) (* h (- lines rows)) (* 2 cap)))
             (parent (frame-parent frame)))
         (when (and (< width (frame-text-width parent))
@@ -230,10 +242,10 @@
 (defun rounded-ui--draw (w state geometry candidates)
   (rounded-ui--clear state)
   (unless (equal geometry (rounded-ui--state-geometry state))
-    (pcase-let* ((`(,fixed ,body ,pad ,h ,color ,bg ,outer ,inset ,cap ,popup . ,_) geometry)
-                 (top (rounded-ui--row body pad cap 0 color bg outer inset t popup))
-                 (side (rounded-ui--row body pad h h color bg outer inset))
-                 (bottom (rounded-ui--row body pad cap (* 2 cap) color bg outer inset t popup)))
+    (pcase-let* ((`(,fixed ,body ,pad ,h ,color ,bg ,outer ,inset ,cap ,popup ,shift . ,_) geometry)
+                 (top (rounded-ui--row body pad cap 0 color bg outer inset t popup shift))
+                 (side (rounded-ui--row body pad h h color bg outer inset nil nil shift))
+                 (bottom (rounded-ui--row body pad cap (* 2 cap) color bg outer inset t popup shift)))
       (when fixed (rounded-ui--footer w state cap color bg outer))
       (setf (rounded-ui--state-geometry state) geometry
             (rounded-ui--state-rows state)
@@ -284,9 +296,14 @@
          (h (frame-char-height frame))
          (parent (frame-parent frame))
          (popup (and parent (not (window-minibuffer-p w))))
-         (cap (if popup (min h (1+ rounded-ui-radius)) h))
-         (inset (if popup 0 (min rounded-ui-inset (/ h 2))))
-         (cols (ceiling (max 1 rounded-ui-padding (1+ rounded-ui-radius)) cw))
+         (rounded-ui-radius (rounded-ui--radius h))
+         (cap (if popup (1+ rounded-ui-radius) h))
+         (inset (if popup 0
+                  (min (1- h) (or rounded-ui-inset (- h 1 (round (* 0.35 h)))))))
+         (pad (rounded-ui--padding h rounded-ui-radius))
+         (cols (if popup (max 1 (ceiling rounded-ui-radius cw) (/ pad cw))
+                 (ceiling pad cw)))
+         (shift (if popup 0 (- (* cols cw) pad)))
          (m (cons cols cols))
          (state (gethash w rounded-ui--windows))
          (bg (face-background 'default frame t))
@@ -300,22 +317,23 @@
                                           :fringes (window-fringes w)
                                           :margins (window-margins w) :applied m))
       (puthash w state rounded-ui--windows))
-    (rounded-ui--fit w state (* cols cw) h cap)
     (when parent (rounded-ui--blend frame state (if popup bg outer) outer))
     (if popup
-        (pcase-let ((`(,left ,right ,outside ,persistent) (window-fringes w)))
-          (when outside
+        (pcase-let* ((`(,l ,r ,_ ,persistent) (rounded-ui--state-fringes state))
+                     (extra (max 0 (- pad (* cols cw))))
+                     (left (if (zerop l) extra l)) (right (if (zerop r) extra r)))
+          (rounded-ui--fit w state (+ (* 2 cols cw) (- left l) (- right r)) h cap)
+          (unless (equal (window-fringes w) (list left right nil persistent))
             (set-window-fringes w left right nil persistent)))
-      (let ((edge (if parent 1 (max 1 rounded-ui-inset))))
+      (let ((edge (max 1 (- (or rounded-ui-inset rounded-ui-radius) shift))))
         (unless (equal (window-fringes w) (list edge edge t nil))
           (set-window-fringes w edge edge t))))
-    (when (or (not popup) (nth 2 (rounded-ui--state-fringes state)))
-      (setf (rounded-ui--state-outside state) (window-fringes w)))
+    (setf (rounded-ui--state-outside state) (window-fringes w))
     (unless (equal m (window-margins w))
       (set-window-margins w cols cols)
       (setf (rounded-ui--state-applied state) m))
     (let* ((body (window-body-width w t))
-           (geometry (list body (* cols cw) h color bg outer inset cap popup
+           (geometry (list body (if popup (* cols cw) pad) h color bg outer inset cap popup shift
                            rounded-ui-radius (window-pixel-width w)))
            (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
            (key (list (buffer-chars-modified-tick) geometry candidates
@@ -338,15 +356,14 @@
 (defun rounded-ui--place (targets mini)
   "Keep neighboring TARGETS together and clear of point or MINI."
   (let ((parent (and mini (window-frame mini)))
-        popups placed)
+        (gap rounded-ui-gap) popups placed)
     (dolist (w targets)
       (let* ((frame (window-frame w))
              (state (gethash w rounded-ui--windows))
              (expanded (and state (equal (rounded-ui--state-expanded state)
                                          (rounded-ui--size frame))))
              (size (and expanded (rounded-ui--state-size state))))
-        (when (and state (frame-parent frame) (not (window-minibuffer-p w))
-                   (or expanded (not mini)))
+        (when (and state (frame-parent frame) (not (window-minibuffer-p w)))
           (let ((pos (frame-position frame)))
             (unless (equal pos (rounded-ui--state-placed state))
               (setf (rounded-ui--state-origin state) pos))
@@ -378,16 +395,29 @@
               (setq top (- y dy)))
             (pcase-dolist (`((,px . ,py) ,peer ,_ ,pdx ,pdy) popups)
               (when (and (not (eq frame peer)) (eq owner (frame-parent peer))
-                         (/= x px)
-                         (or (> dx 0) (> pdx 0)))
+                         (or (/= x px) (/= y py)))
                 (let* ((pw (frame-pixel-width peer))
                        (ph (frame-pixel-height peer))
-                       (gap (if (< x px) (- (+ px dx) right) (- (+ x pdx) px pw))))
-                  (when (and (<= (- (frame-char-width frame)) gap)
-                             (< gap (max dx pdx))
+                       (distance (if (< x px) (- (+ px dx) right) (- (+ x pdx) px pw))))
+                  ;; Stacked popups grow away from the editing line.
+                  (when (and (= x px) line-top
+                             ;; A reused one-line help frame can retain an
+                             ;; extra line for its mode line.
+                             (<= (- -2 (frame-char-height frame))
+                                 (if (< y py) (- py bottom) (- y py ph (- pdy))) gap))
+                    (setq adjust t)
+                    (let* ((upper (< y py))
+                           (stack (+ height gap ph))
+                           (end (max bottom (+ py ph (- pdy))))
+                           (start (if (<= end (1+ line-top))
+                                      (- end stack) (min y py))))
+                      (setq top (+ (max 0 (min start (- (frame-pixel-height owner) stack)))
+                                   (if upper 0 (+ ph gap))))))
+                  (when (and (/= x px) (<= (- (frame-char-width frame)) distance)
+                             (< distance (+ gap (max dx pdx)))
                              (or (= y py) (= bottom (+ py ph (- pdy)))))
                     (setq adjust t
-                          x (if (< x px) (min x (- max-x pw)) (max x (+ px pw)))
+                          x (if (< x px) (min x (- max-x pw gap)) (+ px pw gap))
                           top (if (= y py)
                                   (min top (- (frame-pixel-height owner) ph)
                                        (if (equal (+ py ph (- pdy)) line-top)
@@ -399,13 +429,14 @@
         (when (and parent (eq parent (frame-parent frame)))
           (setq top (min y (- (cadr (window-pixel-edges mini)) height)))
           (pcase-dolist (`(,left ,edge ,above ,origin-y ,below ,origin-bottom) placed)
-            (when (and (< x edge) (< left right))
+            (when (and (< x (+ edge gap)) (< left (+ right gap)))
               (if (and (or (= y origin-y) (= bottom origin-bottom)) (< left x)
-                       (<= (+ edge width) (frame-pixel-width parent)))
-                  (setq x edge right (+ edge width)
+                       (<= (+ edge gap width) (frame-pixel-width parent)))
+                  (setq x (+ edge gap) right (+ edge gap width)
                         top (min top (if (= y origin-y) above (- below height))))
-                (when (or (= y origin-y) (< above origin-y))
-                  (setq top (min top (- above height)))))))
+                (when (or (= y origin-y) (< above origin-y)
+                          (and (= x left) (<= -2 (- origin-y bottom) gap)))
+                  (setq top (min top (- above gap height)))))))
           (setq top (max 0 top))
           (push (list x right top y (+ top height) bottom) placed))
         (unless (equal (frame-position frame) (cons x top))

@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.3.1
+;; Version: 0.3.2
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -237,8 +237,8 @@
     (let* ((body (window-body-width w t))
            (geometry (list body (* cols cw) h color bg outer inset cap rounded-ui-radius))
            (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
-           (key (list geometry candidates (window-start w) (window-body-height w)
-                      (point-min) (point-max) (buffer-chars-modified-tick))))
+           (key (list (buffer-chars-modified-tick) geometry candidates
+                      (window-start w) (window-body-height w) (point-min) (point-max))))
       (when (and (> body 16) (equal m (window-margins w))
                  (or (not (equal key (rounded-ui--state-key state)))
                      (cl-some (pcase-lambda (`(,ov ,prop ,_ ,value))
@@ -285,15 +285,18 @@
           (set-frame-position frame x top))
         (setf (rounded-ui--state-placed state) (cons x top))))))
 
+(defun rounded-ui--popup-p (frame w)
+  (and (frame-parent frame) (eq t (frame-visible-p frame))
+       (eq w (frame-root-window frame)) (window-live-p w)
+       (not (window-minibuffer-p w))))
+
 (defun rounded-ui--sync (&rest _)
   (let (targets)
     (when rounded-ui-mode
       (let ((mini (active-minibuffer-window)))
         (when mini (push mini targets)))
       (dolist (f (frame-list))
-        (when (and (frame-parent f) (eq t (frame-visible-p f))
-                   (window-live-p (frame-root-window f))
-                   (not (window-minibuffer-p (frame-root-window f))))
+        (when (rounded-ui--popup-p f (frame-root-window f))
           (push (frame-root-window f) targets))))
     (maphash (lambda (w s)
                (unless (memq w targets) (rounded-ui--detach w s)))
@@ -303,6 +306,14 @@
         (with-current-buffer (window-buffer w)
           (rounded-ui--refresh w))))
     (rounded-ui--place targets (active-minibuffer-window))))
+
+(defun rounded-ui--pre-redisplay (w)
+  "Sync a popup rewritten after the last command, before Emacs paints W."
+  (when (rounded-ui--popup-p (window-frame w) w)
+    (let ((state (gethash w rounded-ui--windows)))
+      (unless (and state (eq (current-buffer) (rounded-ui--state-buffer state))
+                   (eql (buffer-chars-modified-tick) (car (rounded-ui--state-key state))))
+        (rounded-ui--sync)))))
 
 (defun rounded-ui--exit ()
   (let* ((w (active-minibuffer-window)) (state (gethash w rounded-ui--windows)))
@@ -328,6 +339,8 @@
   (dolist (hook '(minibuffer-setup-hook window-state-change-functions
                   post-command-hook))
     (funcall (if rounded-ui-mode #'add-hook #'remove-hook) hook #'rounded-ui--sync))
+  (funcall (if rounded-ui-mode #'add-hook #'remove-hook)
+           'pre-redisplay-functions #'rounded-ui--pre-redisplay)
   (funcall (if rounded-ui-mode #'add-hook #'remove-hook)
            'minibuffer-exit-hook #'rounded-ui--exit)
   (rounded-ui--sync))

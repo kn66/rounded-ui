@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.6.0
+;; Version: 0.6.1
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -20,8 +20,8 @@
 (defcustom rounded-ui-inset nil
   "Outer minibuffer inset in pixels, or nil for balanced vertical padding."
   :type '(choice (const :tag "Automatic" nil) natnum))
-(defcustom rounded-ui-child-radius 3
-  "Maximum corner radius in pixels for minimal child frames."
+(defcustom rounded-ui-child-radius 6
+  "Horizontal corner radius in pixels, limited by the child margin width."
   :type 'natnum)
 (defcustom rounded-ui-grow-child-frames t
   "Allow just enough extra height for the edges of a tightly fitted popup."
@@ -41,14 +41,16 @@
 (defun rounded-ui--padding (height radius)
   (max (1+ radius) (or rounded-ui-padding (round (* 0.55 height)))))
 
-(defun rounded-ui--tile (width height x y w h color bg outer inset cap)
+(defun rounded-ui--tile (width height x y w h color bg outer inset cap &optional popup)
   (let* ((mask (and cap (> inset 0)))
          (radius (min rounded-ui-radius (- h inset 1)))
          (svg (svg-create w h :viewBox (format "%d %d %d %d" x y w h))))
     (unless mask (svg-rectangle svg x y w h :fill outer))
     (svg-rectangle svg 0.5 (+ inset 0.5) (1- width)
                    (- height (* inset 2) 1)
-                   :rx radius :ry radius :fill (if mask "none" bg) :stroke color :stroke-width 1)
+                   :rx (if popup rounded-ui-radius radius)
+                   :ry (if popup (min rounded-ui-radius (- h 0.5)) radius)
+                   :fill (if mask "none" bg) :stroke color :stroke-width 1)
     (svg-image svg :ascent (if (and cap (zerop inset)) 100 'center)
                :mask (and mask 'heuristic) :scale 1)))
 
@@ -71,7 +73,7 @@
          (width (+ body pad pad))
          (height (* 3 h))
          (tile (lambda (x w)
-                 (rounded-ui--tile width height x y w h color bg outer inset cap))))
+                 (rounded-ui--tile width height x y w h color bg outer inset cap popup))))
     (if (and (not cap) (> inset 0))
         (concat (rounded-ui--margin 'left-margin
                                     (if (> shift 0) `(space :width (,shift)) (funcall tile 0 1)))
@@ -279,7 +281,7 @@
               (and (not saved) (or (eq old 'none) (not (or old mode-line-format)))))
       (let* ((width (window-pixel-width w))
              (image (rounded-ui--tile width (* 3 cap) 0 (* 2 cap) width cap
-                                      color bg outer 0 t))
+                                      color bg outer 0 t t))
              (line (list (propertize " " 'display image
                                      'face '(:height 1 :box nil :underline nil :overline nil)))))
         (set-window-parameter w 'mode-line-format line)
@@ -342,9 +344,9 @@
          (h (frame-char-height frame))
          (parent (frame-parent frame))
          (popup (and parent (not (window-minibuffer-p w))))
-         (rounded-ui-radius (if popup (min rounded-ui-child-radius (1- cw) (/ h 4))
+         (rounded-ui-radius (if popup (min rounded-ui-child-radius (1- cw))
                               (rounded-ui--radius h)))
-         (cap (if popup (1+ rounded-ui-radius) h))
+         (cap (if popup (min 4 cw (1+ (/ h 4))) h))
          (inset (if popup 0
                   (min (1- h) (or rounded-ui-inset (- h 1 (round (* 0.35 h)))))))
          (pad (rounded-ui--padding h rounded-ui-radius))

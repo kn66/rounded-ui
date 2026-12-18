@@ -1,6 +1,7 @@
 ;;; rounded-ui-test.el --- GUI regression tests -*- lexical-binding: t; -*-
 (require 'ert)
 (require 'rounded-ui)
+(require 'icomplete)
 
 (ert-deftest rounded-ui-minibuffer ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
@@ -46,7 +47,8 @@
                 (size (rounded-ui--size frame)))
             (rounded-ui-mode 1)
             (redisplay t)
-            (should (>= (window-body-height w) 5))
+            (let ((extra (- (window-body-height w t) (* 3 (frame-char-height frame)))))
+              (should (= extra (* 2 (1+ rounded-ui-radius)))))
             (should (equal (buffer-string) "First\nSecond\nThird"))
             (should (gethash w rounded-ui--windows))
             (rounded-ui-mode -1)
@@ -135,6 +137,38 @@
     (should (<= (cdar edges) limit))
     (should (<= (cdr (cadr edges)) (caar edges)))
     (should (equal positions restored))))
+
+(ert-deftest rounded-ui-fido-vertical ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
+  (let ((choices (mapcar (lambda (n) (format "item-%02d" n)) (number-sequence 1 40)))
+        before after fits)
+    (unwind-protect
+        (progn
+          (fido-vertical-mode 1)
+          (rounded-ui-mode 1)
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (run-at-time
+                 0.35 nil
+                 (lambda ()
+                   (let ((w (active-minibuffer-window)))
+                     (setq before (overlay-get icomplete-overlay 'before-string)
+                           after (overlay-get icomplete-overlay 'after-string)
+                           fits (<= (cdr (window-text-pixel-size w)) (window-body-height w t))
+                           unread-command-events '(13))))))
+            (completing-read "Choose: " choices nil t "item-"))
+          (should (string-match-p "\n.*1/40" before))
+          (should (string-match-p "item-01" after))
+          (should fits)
+          (let ((rows (cdr (split-string after "\n"))))
+            (should (length> rows 2))
+            (dolist (row rows)
+              (should (equal (car (get-text-property 0 'display row)) '(margin left-margin)))
+              (should (equal (car (get-text-property 1 'display row)) '(margin right-margin))))
+            (should (eq (car (get-text-property 2 'display (car (last rows)))) 'image))))
+      (rounded-ui-mode -1)
+      (fido-vertical-mode -1)
+      (fido-mode -1))))
 
 (provide 'rounded-ui-test)
 ;;; rounded-ui-test.el ends here

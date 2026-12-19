@@ -165,6 +165,7 @@
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
   (let* ((frame (make-frame `((parent-frame . ,(selected-frame))
                               (no-accept-focus . t) (minibuffer . nil)
+                              (vertical-scroll-bars . nil)
                               (width . 30) (height . 4))))
          (w (frame-root-window frame)))
     (unwind-protect
@@ -178,6 +179,7 @@
           (redisplay t)
           (dotimes (i 3)
             (when (zerop i) (make-frame-invisible frame))
+            (setq-local line-prefix (and (= i 1) "> "))
             (with-silent-modifications
               (delete-region (point-min) (point-max))
               (insert "Alpha\nBravo\nCharlie\n")
@@ -187,8 +189,11 @@
             (should (cl-some (lambda (ov) (overlay-get ov 'after-string))
                              (overlays-in (point-max) (point-max))))
             (forward-line 1)
-            (should (cl-some (lambda (ov) (overlay-get ov 'before-string))
-                             (overlays-in (point) (point))))))
+            (let* ((xy (posn-x-y (posn-at-point (point) w)))
+                   (y (cdr xy)))
+              (should (eq (> (car xy) 0) (= i 1)))
+              (should (posn-image (posn-at-x-y 1 y w t)))
+              (should (posn-image (posn-at-x-y (1- (window-pixel-width w)) y w t))))))
       (rounded-ui-mode -1)
       (delete-frame frame))))
 
@@ -301,6 +306,28 @@
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)
                     (> (frame-height) 19) (> (frame-width) 55)))
   (rounded-ui-test--popup-pair 'bottom))
+
+(ert-deftest rounded-ui-restores-prospects-height ()
+  (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
+  (let ((icomplete-vertical-mode t)
+        (max-mini-window-height 6)
+        (minibuffer-setup-hook nil)
+        during after)
+    (unwind-protect
+        (progn
+          (rounded-ui-mode 1)
+          (add-hook 'minibuffer-setup-hook
+                    (lambda () (setq-local icomplete-prospects-height 12)) 80)
+          (add-hook 'minibuffer-setup-hook
+                    (lambda ()
+                      (setq during icomplete-prospects-height)
+                      (rounded-ui-mode -1)
+                      (setq after icomplete-prospects-height)
+                      (setq unread-command-events '(13))) 95)
+          (read-from-minibuffer "Input: ")
+          (should (= during 4))
+          (should (= after 12)))
+      (rounded-ui-mode -1))))
 
 (ert-deftest rounded-ui-fido-vertical ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))

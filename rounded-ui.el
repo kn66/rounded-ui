@@ -9,6 +9,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'color)
+(require 'seq)
 (require 'svg)
 (require 'tab-bar)
 
@@ -33,7 +34,7 @@
 
 (cl-defstruct rounded-ui--state
   buffer margins applied fringes outside overlays key geometry rows size expanded
-  faces matte origin placed edits prospects mini-limit footer)
+  faces matte origin placed edits locals footer)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
 
@@ -143,10 +144,8 @@
         ;; Fido counts candidates, but wrapped annotations take extra lines.
         (when (and resize-mini-windows (eq prop 'after-string)
                    (> needed (max-mini-window-lines)))
-          (if (rounded-ui--state-mini-limit state)
-              (setq-local max-mini-window-height needed)
-            (setf (rounded-ui--state-mini-limit state)
-                  (buffer-local-set-state max-mini-window-height needed))))
+          (push (buffer-local-set-state max-mini-window-height needed)
+                (rounded-ui--state-locals state)))
         (when (and (> rows 0) (not (eq resize-mini-windows t)))
           (rounded-ui--edit state ov prop
                             (concat prefix (string-join (make-list rows (concat side "\n")))
@@ -161,9 +160,7 @@
   (rounded-ui--clear state)
   (when (buffer-live-p (rounded-ui--state-buffer state))
     (with-current-buffer (rounded-ui--state-buffer state)
-      (buffer-local-restore-state (rounded-ui--state-mini-limit state))
-      (when (rounded-ui--state-prospects state)
-        (setq-local icomplete-prospects-height (rounded-ui--state-prospects state)))))
+      (mapc #'buffer-local-restore-state (rounded-ui--state-locals state))))
   (when (and (window-live-p w)
              (eq (window-buffer w) (rounded-ui--state-buffer state))
              (equal (window-margins w) (rounded-ui--state-applied state)))
@@ -193,8 +190,8 @@
           (set-frame-position frame (car pos) (cdr pos))))))
   (remhash w rounded-ui--windows))
 
-(defun rounded-ui--put (w state pos prop str)
-  (let ((ov (make-overlay pos pos)))
+(defun rounded-ui--put (w state pos prop str &optional end)
+  (let ((ov (make-overlay pos (or end pos))))
     (overlay-put ov 'window w)
     (overlay-put ov prop str)
     (push ov (rounded-ui--state-overlays state))))
@@ -303,14 +300,22 @@
                             (concat top (overlay-get (car candidates) 'before-string)))
         (rounded-ui--put w state (point) 'before-string top))
       (when (and (rounded-ui--state-footer state) (not truncate-lines) (not wrap-prefix))
-        (let ((ov (make-overlay (point) (point-max))))
-          (overlay-put ov 'window w)
-          (overlay-put ov 'wrap-prefix side)
-          (push ov (rounded-ui--state-overlays state))))
-      (cl-loop repeat (window-body-height w)
-               while (and (zerop (forward-line 1)) (bolp))
-               unless (and (eobp) (not (window-minibuffer-p w)))
-               do (rounded-ui--put w state (point) 'before-string side))
+        (rounded-ui--put w state (point) 'wrap-prefix side (point-max)))
+      (let* ((start (point))
+             (end (progn (forward-line (window-body-height w))
+                         (min (1+ (point)) (point-max)))))
+        (if (or (window-minibuffer-p w) line-prefix
+                (get-char-property start 'line-prefix w)
+                (< (next-single-char-property-change start 'line-prefix nil end) end))
+            (save-excursion
+              (goto-char start)
+              (cl-loop repeat (window-body-height w)
+                       while (and (zerop (forward-line 1)) (bolp))
+                       unless (and (eobp) (not (window-minibuffer-p w)))
+                       do (rounded-ui--put w state (point) 'before-string side)))
+          ;; The top edge already includes the first row's sides.
+          (when (< (1+ start) end)
+            (rounded-ui--put w state (1+ start) 'line-prefix side end))))
       (cond
        (candidates (rounded-ui--decorate-list w state candidates side bottom))
        ((and (eobp) (rounded-ui--state-footer state))
@@ -355,20 +360,15 @@
          (cols (if popup 1 (ceiling pad cw)))
          (shift (if popup 0 (- (* cols cw) pad)))
          (m (cons cols cols))
-         (state (gethash w rounded-ui--windows))
+         (state (with-memoization (gethash w rounded-ui--windows)
+                  (make-rounded-ui--state :buffer (current-buffer)
+                                          :fringes (window-fringes w)
+                                          :margins (window-margins w) :applied m)))
          (bg (rounded-ui--svg-color (face-background 'default frame t) frame))
          (outer (if parent
                     (rounded-ui--svg-color (face-background 'default parent t) parent)
                   bg))
          (color (rounded-ui--svg-color (face-foreground 'rounded-ui-border frame t) frame)))
-    (when (and state (not (eq (current-buffer) (rounded-ui--state-buffer state))))
-      (rounded-ui--detach w state)
-      (setq state nil))
-    (unless state
-      (setq state (make-rounded-ui--state :buffer (current-buffer)
-                                          :fringes (window-fringes w)
-                                          :margins (window-margins w) :applied m))
-      (puthash w state rounded-ui--windows))
     (when popup
       (let ((original (rounded-ui--state-margins state)))
         (setq m (cons (max 1 (or (car original) 0)) (max 1 (or (cdr original) 0)))))
@@ -389,7 +389,8 @@
                            rounded-ui-radius (window-pixel-width w)))
            (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
            (key (list (buffer-chars-modified-tick) geometry candidates
-                      (window-start w) (window-body-height w t) (point-min) (point-max))))
+                      (window-start w) (window-body-height w t) (point-min) (point-max)
+                      line-prefix wrap-prefix)))
       (when (and (> body 16) (equal m (window-margins w))
                  (or (not (equal key (rounded-ui--state-key state)))
                      (cl-some (pcase-lambda (`(,ov ,prop ,_ ,value))
@@ -407,15 +408,13 @@
       (and (window-live-p w) (not (window-minibuffer-p w)) w))))
 
 (defun rounded-ui--sync (&rest _)
-  (let (targets)
-    (when rounded-ui-mode
-      (when-let* ((mini (active-minibuffer-window)))
-        (push mini targets))
-      (dolist (f (frame-list))
-        (when-let* ((w (rounded-ui--popup-window f)))
-          (push w targets))))
+  (let ((targets (when rounded-ui-mode
+                   (nconc (nreverse (seq-keep #'rounded-ui--popup-window (frame-list)))
+                          (when-let* ((mini (active-minibuffer-window))) (list mini))))))
     (maphash (lambda (w s)
-               (unless (memq w targets) (rounded-ui--detach w s)))
+               (unless (and (memq w targets)
+                            (eq (window-buffer w) (rounded-ui--state-buffer s)))
+                 (rounded-ui--detach w s)))
              rounded-ui--windows)
     (dolist (w targets)
       (when (and (display-graphic-p (window-frame w)) (image-type-available-p 'svg))
@@ -440,11 +439,12 @@
   (when (and (display-graphic-p) (image-type-available-p 'svg)
              (bound-and-true-p icomplete-vertical-mode)
              (local-variable-p 'icomplete-prospects-height))
-    (when-let* ((state (gethash (active-minibuffer-window) rounded-ui--windows)))
-      (setf (rounded-ui--state-prospects state) icomplete-prospects-height))
-    (setq-local icomplete-prospects-height
-                (min icomplete-prospects-height
-                     (max 2 (- (floor (max-mini-window-lines)) 2))))))
+    (let ((saved (buffer-local-set-state
+                  icomplete-prospects-height
+                  (min icomplete-prospects-height
+                       (max 2 (- (floor (max-mini-window-lines)) 2))))))
+      (when-let* ((state (gethash (active-minibuffer-window) rounded-ui--windows)))
+        (push saved (rounded-ui--state-locals state))))))
 
 (defun rounded-ui--tab-fill ()
   "Return the selected tab background as an SVG color."

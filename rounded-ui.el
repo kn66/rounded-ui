@@ -421,6 +421,11 @@
     (let ((w (frame-root-window frame)))
       (and (window-live-p w) (not (window-minibuffer-p w)) w))))
 
+(defun rounded-ui--svg-supported-p (&optional frame)
+  "Return non-nil if FRAME can display SVG images.
+FRAME defaults to the selected frame."
+  (and (display-images-p frame) (image-type-available-p 'svg)))
+
 (defun rounded-ui--sync (&rest _)
   (let ((targets (when rounded-ui-mode
                    (nconc (seq-keep #'rounded-ui--popup-window (visible-frame-list))
@@ -431,7 +436,7 @@
                  (rounded-ui--detach w s)))
              rounded-ui--windows)
     (dolist (w targets)
-      (when (and (display-graphic-p (window-frame w)) (image-type-available-p 'svg))
+      (when (rounded-ui--svg-supported-p (window-frame w))
         (with-current-buffer (window-buffer w)
           (rounded-ui--refresh w))))
     (dolist (w targets) (rounded-ui--anchor w targets))))
@@ -450,7 +455,7 @@
     (when state (rounded-ui--detach w state))))
 
 (defun rounded-ui--reserve-rows ()
-  (when (and (display-graphic-p) (image-type-available-p 'svg)
+  (when (and (rounded-ui--svg-supported-p)
              (bound-and-true-p icomplete-vertical-mode)
              (local-variable-p 'icomplete-prospects-height))
     (let ((saved (buffer-local-set-state
@@ -484,8 +489,7 @@
 
 (defun rounded-ui--size-tabs (resize items)
   "Reserve both rounded ends when RESIZE distributes space among ITEMS."
-  (if (and (display-graphic-p) (image-type-available-p 'svg)
-           (assq 'current-tab items))
+  (if (and (rounded-ui--svg-supported-p) (assq 'current-tab items))
       (let* ((width (* 2 (rounded-ui--tab-radius)))
              (space (propertize " " 'display `(space :width (,width)))))
         (cdr (funcall resize (cons (list 'rounded-ui 'menu-item space) items))))
@@ -493,8 +497,7 @@
 
 (defun rounded-ui--format-tab (keymap)
   "Round the selected tab in KEYMAP after Emacs has sized the tabs."
-  (pcase (and (display-graphic-p) (image-type-available-p 'svg)
-              (assq 'current-tab keymap))
+  (pcase (and (rounded-ui--svg-supported-p) (assq 'current-tab keymap))
     ((and item `(current-tab menu-item ,(and (pred stringp) name) . ,rest))
      (let* ((height (frame-char-height))
             (radius (rounded-ui--tab-radius))

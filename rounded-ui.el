@@ -5,7 +5,6 @@
 
 ;;; Commentary:
 ;; Enable `rounded-ui-mode' for minibuffers, child frames and the selected tab.
-;; Enable `rounded-ui-tab-bar-mode' alone for just the selected tab.
 
 ;;; Code:
 (require 'cl-lib)
@@ -37,9 +36,6 @@
   faces matte origin placed edits prospects mini-limit footer)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
-(defvar rounded-ui-tab-bar-mode)
-(defvar rounded-ui--enabled-tabs nil
-  "Non-nil when `rounded-ui-mode' enabled tab rounding itself.")
 
 (defun rounded-ui--radius (height)
   (min (1- height) (or rounded-ui-radius (round (* 0.35 height)))))
@@ -450,29 +446,6 @@
                 (min icomplete-prospects-height
                      (max 2 (- (floor (max-mini-window-lines)) 2))))))
 
-;;;###autoload
-(define-minor-mode rounded-ui-mode
-  "Round minibuffers, child frames and the selected tab."
-  :global t :group 'rounded-ui
-  (cond
-   ((and rounded-ui-mode (not rounded-ui-tab-bar-mode))
-    (rounded-ui-tab-bar-mode 1)
-    (setq rounded-ui--enabled-tabs t))
-   ((and (not rounded-ui-mode) rounded-ui--enabled-tabs)
-    (rounded-ui-tab-bar-mode -1)
-    (setq rounded-ui--enabled-tabs nil)))
-  (cl-loop for (hook fn depth) in
-           '((minibuffer-setup-hook rounded-ui--reserve-rows 90)
-             (minibuffer-setup-hook rounded-ui--sync)
-             (window-state-change-functions rounded-ui--sync)
-             (post-command-hook rounded-ui--sync)
-             (pre-redisplay-functions rounded-ui--pre-redisplay)
-             (minibuffer-exit-hook rounded-ui--exit))
-           do (if rounded-ui-mode
-                  (add-hook hook fn depth)
-                (remove-hook hook fn)))
-  (rounded-ui--sync))
-
 (defun rounded-ui--tab-fill ()
   "Return the selected tab background as an SVG color."
   (let* ((bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
@@ -524,16 +497,27 @@
     keymap))
 
 ;;;###autoload
-(define-minor-mode rounded-ui-tab-bar-mode
-  "Round the selected tab in Emacs's standard tab bar."
+(define-minor-mode rounded-ui-mode
+  "Round minibuffers, child frames and the selected tab."
   :global t :group 'rounded-ui
-  (if rounded-ui-tab-bar-mode
+  (cl-loop for (hook fn depth) in
+           '((minibuffer-setup-hook rounded-ui--reserve-rows 90)
+             (minibuffer-setup-hook rounded-ui--sync)
+             (window-state-change-functions rounded-ui--sync)
+             (post-command-hook rounded-ui--sync)
+             (pre-redisplay-functions rounded-ui--pre-redisplay)
+             (minibuffer-exit-hook rounded-ui--exit))
+           do (if rounded-ui-mode
+                  (add-hook hook fn depth)
+                (remove-hook hook fn)))
+  (if rounded-ui-mode
       (progn
         (advice-add 'tab-bar-auto-width :around #'rounded-ui--size-tabs)
         (advice-add 'tab-bar-make-keymap-1 :filter-return #'rounded-ui--format-tab))
     (advice-remove 'tab-bar-auto-width #'rounded-ui--size-tabs)
     (advice-remove 'tab-bar-make-keymap-1 #'rounded-ui--format-tab))
-  (force-mode-line-update t))
+  (force-mode-line-update t)
+  (rounded-ui--sync))
 
 (provide 'rounded-ui)
 ;;; rounded-ui.el ends here

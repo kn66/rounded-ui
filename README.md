@@ -30,10 +30,7 @@ unchanged. Run `M-x rounded-ui-mode` to toggle the mode.
 ## Rounded active tab
 
 `rounded-ui-mode` rounds the selected tab whenever the tab bar is visible.
-Run `M-x tab-bar-mode` to show or hide the bar. Use
-`M-x rounded-ui-tab-bar-mode` to toggle only the rounded tab styling.
-If you enable tab rounding separately before turning on `rounded-ui-mode`,
-it stays on when you turn off `rounded-ui-mode`.
+Run `M-x tab-bar-mode` to show or hide the bar.
 
 The selected tab uses the background of `tab-bar-tab` with a corner radius
 of 35% of the frame's character height. If the background matches the tab

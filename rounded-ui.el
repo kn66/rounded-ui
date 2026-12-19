@@ -33,7 +33,7 @@
   "Outline color.")
 
 (cl-defstruct rounded-ui--state
-  buffer margins applied fringes outside overlays key geometry rows size expanded
+  buffer margins applied fringes outside overlays key geometry rows original-height expanded
   faces matte origin placed edits locals footer)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
@@ -125,16 +125,9 @@
   (push (list ov prop (overlay-get ov prop) text) (rounded-ui--state-edits state))
   (overlay-put ov prop text))
 
-(defun rounded-ui--restore-list (state)
-  (pcase-dolist (`(,ov ,prop ,original ,decorated) (rounded-ui--state-edits state))
-    (when (eq (overlay-get ov prop) decorated)
-      (overlay-put ov prop original)))
-  (setf (rounded-ui--state-edits state) nil))
-
 (defun rounded-ui--decorate-list (w state candidates side bottom)
   (pcase-let* ((`(,ov . ,prop) candidates)
-               (text (overlay-get ov prop))
-               (lines (string-lines text nil t))
+               (lines (string-lines (overlay-get ov prop) nil t))
                (line (frame-char-size w))
                (fixed (and resize-mini-windows (eq prop 'after-string)))
                (target (if fixed
@@ -143,25 +136,24 @@
                          (window-body-height w t)))
                (prefix nil)
                (gap nil))
-    (unwind-protect
-        (cl-loop
-         do (setq prefix (string-join lines side))
-            (unless (or (string-empty-p prefix) (string-suffix-p "\n" prefix))
-              (setq prefix (concat prefix "\n")))
-            (put-text-property 0 (length prefix) 'wrap-prefix side prefix)
-            (overlay-put ov prop (concat prefix bottom))
-            (setq gap (- target (cdr (window-text-pixel-size w)) line))
-         while (and fixed (< gap 0) (cdr lines))
-         do (let ((tail (car (last lines))))
-              (cond
-               ((null (cddr lines))
-                (when (<= (length tail) 3) (cl-return))
-                (setcar (cdr lines)
-                        (concat (substring tail 0 (/ (1- (length tail)) 2)) "…\n")))
-               ((text-property-not-all 0 (length tail) 'icomplete-selected nil tail)
-                (setcdr lines (cddr lines)))
-               (t (setq lines (nbutlast lines))))))
-      (overlay-put ov prop text))
+    (cl-letf (((overlay-get ov prop)))
+      (cl-loop
+       do (setq prefix (string-join lines side))
+          (unless (or (string-empty-p prefix) (string-suffix-p "\n" prefix))
+            (setq prefix (concat prefix "\n")))
+          (put-text-property 0 (length prefix) 'wrap-prefix side prefix)
+          (overlay-put ov prop (concat prefix bottom))
+          (setq gap (- target (cdr (window-text-pixel-size w)) line))
+       while (and fixed (< gap 0) (cdr lines))
+       do (let ((tail (car (last lines))))
+            (cond
+             ((null (cddr lines))
+              (when (<= (length tail) 3) (cl-return))
+              (setcar (cdr lines)
+                      (concat (substring tail 0 (/ (1- (length tail)) 2)) "…\n")))
+             ((text-property-not-all 0 (length tail) 'icomplete-selected nil tail)
+              (setcdr lines (cddr lines)))
+             (t (setq lines (nbutlast lines)))))))
     (rounded-ui--edit
      state ov prop
      (concat prefix
@@ -172,7 +164,10 @@
              bottom))))
 
 (defun rounded-ui--clear (state)
-  (rounded-ui--restore-list state)
+  (pcase-dolist (`(,ov ,prop ,original ,decorated) (rounded-ui--state-edits state))
+    (when (eq (overlay-get ov prop) decorated)
+      (overlay-put ov prop original)))
+  (setf (rounded-ui--state-edits state) nil)
   (mapc #'delete-overlay (rounded-ui--state-overlays state))
   (setf (rounded-ui--state-overlays state) nil))
 
@@ -201,9 +196,8 @@
           (set-face-background (car pair) (cdr pair) frame)))
       (when (and (frame-parent frame)
                  (equal (rounded-ui--size frame) (rounded-ui--state-expanded state)))
-        (pcase-let ((`(,width . ,height) (rounded-ui--state-size state)))
-          (let ((window-min-height 1))
-            (set-frame-size frame width height t))))
+        (let ((window-min-height 1))
+          (set-frame-height frame (rounded-ui--state-original-height state) nil t)))
       (when (and (frame-parent frame)
                  (equal (frame-position frame) (rounded-ui--state-placed state)))
         (let ((pos (rounded-ui--state-origin state)))
@@ -225,7 +219,8 @@
          (parent (frame-parent frame))
          (size (rounded-ui--size frame))
          (pos (frame-position frame))
-         (rows (/ (cdr size) h))
+         (height (cdr size))
+         (rows (/ height h))
          (extra (* 2 cap)))
     (unless (equal pos (rounded-ui--state-placed state))
       (setf (rounded-ui--state-origin state) pos))
@@ -236,23 +231,23 @@
         (setf (rounded-ui--state-key state) nil))
       (setf (rounded-ui--state-expanded state) nil)
       (when (and rounded-ui-grow-child-frames (> rows 0)
-                 (zerop (% (cdr size) h))
+                 (zerop (% height h))
                  (save-excursion
                    (goto-char (point-min))
                    (forward-line rows)
                    (and (eobp)
                         (or (= rows (max 1 (count-lines (point-min) (point-max))))
                             (and (not truncate-lines) (not (rounded-ui--state-key state))
-                                 (>= (cdr (window-text-pixel-size w)) (cdr size))))))
+                                 (>= (cdr (window-text-pixel-size w)) height)))))
                  (<= (+ (frame-pixel-height frame) extra) (frame-pixel-height parent)))
-        (setf (rounded-ui--state-size state) size)
+        (setf (rounded-ui--state-original-height state) height)
         (let ((window-min-height 1))
-          (set-frame-size frame (car size) (+ (cdr size) extra) t))
+          (set-frame-height frame (+ height extra) nil t))
         (setf (rounded-ui--state-expanded state) (rounded-ui--size frame))))))
 
 (defun rounded-ui--extra-height (w state)
   (if (rounded-ui--state-expanded state)
-      (- (frame-text-height (window-frame w)) (cdr (rounded-ui--state-size state)))
+      (- (frame-text-height (window-frame w)) (rounded-ui--state-original-height state))
     0))
 
 (defun rounded-ui--anchor (w targets)
@@ -353,9 +348,8 @@
 (defun rounded-ui--blend (frame state bg outer)
   (unless (equal (cons bg outer) (rounded-ui--state-matte state))
     (dolist (face '(fringe child-frame-border internal-border))
-      (unless (assq face (rounded-ui--state-faces state))
-        (push (cons face (face-attribute face :background frame))
-              (rounded-ui--state-faces state)))
+      (with-memoization (alist-get face (rounded-ui--state-faces state))
+        (face-attribute face :background frame))
       (set-face-background face (if (eq face 'fringe) bg outer) frame))
     (setf (rounded-ui--state-matte state) (cons bg outer))))
 
@@ -430,7 +424,7 @@
 (defun rounded-ui--sync (&rest _)
   (let ((targets (when rounded-ui-mode
                    (nconc (nreverse (seq-keep #'rounded-ui--popup-window (frame-list)))
-                          (when-let* ((mini (active-minibuffer-window))) (list mini))))))
+                          (ensure-list (active-minibuffer-window))))))
     (maphash (lambda (w s)
                (unless (and (memq w targets)
                             (eq (window-buffer w) (rounded-ui--state-buffer s)))

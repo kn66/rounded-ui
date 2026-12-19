@@ -372,9 +372,9 @@
          (cap (if popup (min 4 cw (1+ (/ h 4))) h))
          (inset (if popup 0
                   (min (1- h) (or rounded-ui-inset (- h 1 (round (* 0.35 h)))))))
-         (pad (rounded-ui--padding h rounded-ui-radius))
-         (cols (if popup 1 (ceiling pad cw)))
-         (shift (if popup 0 (- (* cols cw) pad)))
+         (pad (if popup cw (rounded-ui--padding h rounded-ui-radius)))
+         (cols (ceiling pad cw))
+         (shift (mod (- pad) cw))
          (m (cons cols cols))
          (state (with-memoization (gethash w rounded-ui--windows)
                   (make-rounded-ui--state :buffer (current-buffer)
@@ -399,7 +399,7 @@
     (when (set-window-margins w (car m) (cdr m))
       (setf (rounded-ui--state-applied state) m))
     (let* ((body (window-body-width w t))
-           (geometry (list body (if popup (* cols cw) pad) h color bg outer inset cap popup shift
+           (geometry (list body pad h color bg outer inset cap popup shift
                            rounded-ui-radius (window-pixel-width w)))
            (candidates (and (window-minibuffer-p w) (rounded-ui--candidates)))
            (key (list (buffer-chars-modified-tick) geometry candidates

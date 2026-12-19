@@ -259,7 +259,9 @@
     (when (and parent origin rounded-ui-grow-child-frames)
       (let* ((win (frame-selected-window parent))
              (pos (posn-at-point (window-point win) win))
-             (line (if pos (+ (cadr (window-inside-pixel-edges win)) (cdr (posn-x-y pos))) 0))
+             ;; Before redisplay, only the window's text origin may be known.
+             (line (+ (cadr (window-inside-pixel-edges win))
+                      (if pos (cdr (posn-x-y pos)) 0)))
              (y (cdr origin))
              (height (frame-pixel-height frame))
              (extra (rounded-ui--extra-height w state))

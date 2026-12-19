@@ -231,7 +231,7 @@
       (rounded-ui-mode -1))))
 
 (defun rounded-ui-test--popup-pair (beside)
-  (let ((parent (selected-frame)) frames buffers positions edges limit restored gap)
+  (let ((parent (selected-frame)) frames buffers positions initial-bottoms edges limit restored gap)
     (unwind-protect
         (minibuffer-with-setup-hook
             (lambda ()
@@ -263,7 +263,12 @@
                                        (- limit (frame-pixel-height right)
                                           (if beside 0 (frame-pixel-height left)))))
                  (setq positions (mapcar #'frame-position frames))
-                 (rounded-ui-mode 1)))
+                 (rounded-ui-mode 1)
+                 (when (eq beside 'bottom)
+                   (setq initial-bottoms
+                         (mapcar (lambda (f)
+                                   (+ (cdr (frame-position f)) (frame-pixel-height f)))
+                                 frames)))))
               (run-at-time
                0.45 nil
                (lambda ()
@@ -287,7 +292,9 @@
         (progn
           (should (= gap 0))
           (if (eq beside 'bottom)
-              (should (= (cdadr edges) (cdar edges)))
+              (progn
+                (should (equal initial-bottoms (list limit limit)))
+                (should (= (cdadr edges) (cdar edges))))
             (should (= (caadr edges) (caar edges)))))
       (should (= (caar edges) (cdadr edges))))
     (should (equal positions restored))))

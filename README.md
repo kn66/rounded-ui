@@ -40,12 +40,17 @@ Inactive tabs keep their theme's styling. Terminal frames stay unchanged.
 ## Balanced minibuffer
 
 With Fido Vertical, Icomplete Vertical, or Vertico, one border surrounds the
-candidate count, input line, and full list of visible candidates. The border
-follows the minibuffer's height. If the window stays open at its original
-height as you filter candidates, the sides extend through the empty space.
-If the window shrinks, the border shrinks with it. The vertical edges use
-the background of a narrow space in each margin. Emacs paints that background
-over the full row height, even when candidates mix font sizes.
+candidate count, input line, and full list of visible candidates. With automatic
+resizing enabled, Fido Vertical and Icomplete Vertical keep the minibuffer
+at a fixed height as you move through candidates or filter the list.
+Wrapped lines and larger fonts leave room for fewer candidates. The
+selected candidate stays in view. If it alone exceeds the available space,
+only its display is shortened. Selecting it still returns the full text.
+Vertico controls its own window height.
+
+The vertical edges use the background of a narrow space in each margin.
+Emacs paints that background over the full row height, even when candidates
+mix font sizes.
 
 ![Fido Vertical candidates with Marginalia annotations](fido.png)
 
@@ -55,11 +60,9 @@ and corner radius each use 35% of the line height. Horizontal padding uses
 text, 12 px on either side, and an 8 px corner radius.
 
 The top and bottom edges each occupy one line. Fido and Icomplete reserve
-these two lines within the minibuffer height limit. When candidates or
-annotations wrap and automatic resizing is enabled, `rounded-ui` can
-temporarily raise the limit to half the frame height. If the list still
-overflows, the bottom edge may be clipped. You can still scroll through
-the candidates.
+these two lines within the minibuffer height limit. Set
+`max-mini-window-height` to an integer to choose the total number of lines.
+The list also respects `icomplete-prospects-height`.
 
 ## Minimal child frames
 

@@ -77,11 +77,7 @@
   (rounded-ui--margin area (propertize " " 'face (list :height 1 :background color))))
 
 (defun rounded-ui--row (body pad h y color bg outer inset &optional cap popup shift)
-  (let* ((shift (or shift 0))
-         (width (+ body pad pad))
-         (height (* 3 h))
-         (tile (lambda (x w)
-                 (rounded-ui--tile width height x y w h color bg outer inset cap popup))))
+  (let ((shift (or shift 0)))
     (if (and (not cap) (not popup))
         (let ((left (rounded-ui--side 'left-margin color)))
           (concat (if (> shift 0)
@@ -90,18 +86,21 @@
                   (rounded-ui--margin 'right-margin `(space :width (,(1- pad)) :height (1)))
                   (when (> shift 0) left)
                   (rounded-ui--side 'right-margin color)))
-      (concat (rounded-ui--margin 'left-margin (funcall tile (- shift) (+ shift pad)))
-              (rounded-ui--margin 'right-margin (funcall tile (+ pad body) pad))
-              (when (and popup cap)
-                (let ((bitmap (if (zerop y) 'rounded-ui-top 'rounded-ui-bottom)))
-                  (concat (propertize " " 'display (list 'left-fringe bitmap 'rounded-ui-border))
-                          (propertize " " 'display (list 'right-fringe bitmap 'rounded-ui-border)))))
-              (when cap
-                (if (> inset 0)
-                    (rounded-ui--rule body h y color inset)
-                  ;; Overlay strings inherit decorations from the adjacent candidate.
-                  (propertize " " 'display (funcall tile pad body)
-                              'face '(:underline nil :strike-through nil :overline nil))))))))
+      (cl-flet ((tile (x w)
+                  (rounded-ui--tile (+ body pad pad) (* 3 h) x y w h
+                                    color bg outer inset cap popup)))
+        (concat (rounded-ui--margin 'left-margin (tile (- shift) (+ shift pad)))
+                (rounded-ui--margin 'right-margin (tile (+ pad body) pad))
+                (when (and popup cap)
+                  (let ((bitmap (if (zerop y) 'rounded-ui-top 'rounded-ui-bottom)))
+                    (concat (propertize " " 'display (list 'left-fringe bitmap 'rounded-ui-border))
+                            (propertize " " 'display (list 'right-fringe bitmap 'rounded-ui-border)))))
+                (when cap
+                  (if (> inset 0)
+                      (rounded-ui--rule body h y color inset)
+                    ;; Overlay strings inherit decorations from the adjacent candidate.
+                    (propertize " " 'display (tile pad body)
+                                'face '(:underline nil :strike-through nil :overline nil)))))))))
 
 (defvar icomplete-overlay)
 (defvar icomplete-prospects-height)

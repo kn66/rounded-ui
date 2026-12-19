@@ -33,7 +33,9 @@ With Fido Vertical, Icomplete Vertical, or Vertico, one border surrounds the
 candidate count, input line, and full list of visible candidates. The border
 follows the minibuffer's height. If the window stays open at its original
 height as you filter candidates, the sides extend through the empty space.
-If the window shrinks, the border shrinks with it.
+If the window shrinks, the border shrinks with it. The vertical edges use
+the background of a narrow space in each margin. Emacs paints that background
+over the full row height, even when candidates mix font sizes.
 
 ![Fido Vertical candidates with Marginalia annotations](fido.png)
 
@@ -92,9 +94,9 @@ The last line or bottom edge may then be clipped.
 - Minibuffer corners use a transparency mask. Child frame corners use the
   parent frame's background color, which may differ from text or translucent
   backgrounds behind the popup.
-- Side borders are drawn in each line's margins. Wrapped lines, varying
-  line heights, or completion overlays with a different layout can leave
-  gaps. The minibuffer adjusts the border position for fractions of a
+- Child frames use fixed-height SVG strips in the margins, so varying
+  line heights can leave gaps. Custom completion overlays may also leave
+  gaps in the minibuffer. The minibuffer adjusts the border position for fractions of a
   character width. Actual spacing varies with fonts and fringe widths.
   Fringes wider than 16 px can leave gaps in the top and bottom edges.
 - In a child frame without a mode line, the bottom border stays at the

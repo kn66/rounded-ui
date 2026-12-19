@@ -12,6 +12,17 @@
     (should (= 5 (rounded-ui--radius 22)))
     (should (= 10 (rounded-ui--padding 22 5)))))
 
+(ert-deftest rounded-ui-minibuffer-sides-use-row-backgrounds ()
+  (dolist (shift '(0 8))
+    (let* ((side (rounded-ui--row 200 12 22 22 "#333" "#fff" "#fff" 13 nil nil shift))
+           (strips (cl-loop for i below (length side)
+                            for (area glyph) = (get-text-property i 'display side)
+                            when (stringp glyph)
+                            collect (list area (plist-get (get-text-property 0 'face glyph)
+                                                          :background)))))
+      (should (equal strips '(((margin left-margin) "#333")
+                              ((margin right-margin) "#333")))))))
+
 (ert-deftest rounded-ui-popup-edges-ignore-candidate-decoration ()
   (skip-unless (and (display-graphic-p) (image-type-available-p 'svg)))
   (let ((rounded-ui-radius 8))

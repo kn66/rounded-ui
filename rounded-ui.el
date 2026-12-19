@@ -1,6 +1,6 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers and child frames -*- lexical-binding: t; -*-
 
-;; Version: 0.6.1
+;; Version: 0.6.2
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
@@ -68,18 +68,23 @@
 (define-fringe-bitmap 'rounded-ui-top [#xffff] 1 16 'top)
 (define-fringe-bitmap 'rounded-ui-bottom [#xffff] 1 16 'bottom)
 
+(defun rounded-ui--side (area color)
+  "Paint a narrow strip in AREA across the full height of each display row."
+  ;; Emacs extends a glyph's background to the row edges, even for tall faces.
+  (rounded-ui--margin area (propertize " " 'face (list :height 1 :background color))))
+
 (defun rounded-ui--row (body pad h y color bg outer inset &optional cap popup shift)
   (let* ((shift (or shift 0))
          (width (+ body pad pad))
          (height (* 3 h))
          (tile (lambda (x w)
                  (rounded-ui--tile width height x y w h color bg outer inset cap popup))))
-    (if (and (not cap) (> inset 0))
-        (concat (rounded-ui--margin 'left-margin
-                                    (if (> shift 0) `(space :width (,shift)) (funcall tile 0 1)))
-                (rounded-ui--margin 'right-margin `(space :width (,(1- pad))))
-                (when (> shift 0) (rounded-ui--margin 'left-margin (funcall tile 0 1)))
-                (rounded-ui--margin 'right-margin (funcall tile (1- width) 1)))
+    (if (and (not cap) (not popup))
+        (let ((left (rounded-ui--side 'left-margin color)))
+          (concat (if (> shift 0) (rounded-ui--margin 'left-margin `(space :width (,shift))) left)
+                  (rounded-ui--margin 'right-margin `(space :width (,(1- pad))))
+                  (when (> shift 0) left)
+                  (rounded-ui--side 'right-margin color)))
       (concat (rounded-ui--margin 'left-margin (funcall tile (- shift) (+ shift pad)))
               (rounded-ui--margin 'right-margin (funcall tile (+ pad body) pad))
               (when (and popup cap)
@@ -292,7 +297,7 @@
   (unless (equal geometry (rounded-ui--state-geometry state))
     (pcase-let* ((`(,fixed ,body ,pad ,h ,color ,bg ,outer ,inset ,cap ,popup ,shift . ,_) geometry)
                  (top (rounded-ui--row body pad cap 0 color bg outer inset t popup shift))
-                 (side (rounded-ui--row body pad h h color bg outer inset nil nil shift))
+                 (side (rounded-ui--row body pad h h color bg outer inset nil popup shift))
                  (bottom (rounded-ui--row body pad cap (* 2 cap) color bg outer inset t popup shift)))
       (when fixed (rounded-ui--footer w state cap color bg outer))
       (setf (rounded-ui--state-geometry state) geometry

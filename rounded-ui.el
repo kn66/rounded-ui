@@ -394,11 +394,9 @@
         (pcase-let ((`(,l ,r ,outside ,persistent) (window-fringes w)))
           (when outside (set-window-fringes w l r nil persistent)))
       (let ((edge (max 1 (- (or rounded-ui-inset rounded-ui-radius) shift))))
-        (unless (equal (window-fringes w) (list edge edge t nil))
-          (set-window-fringes w edge edge t))))
+        (set-window-fringes w edge edge t)))
     (setf (rounded-ui--state-outside state) (window-fringes w))
-    (unless (equal m (window-margins w))
-      (set-window-margins w (car m) (cdr m))
+    (when (set-window-margins w (car m) (cdr m))
       (setf (rounded-ui--state-applied state) m))
     (let* ((body (window-body-width w t))
            (geometry (list body (if popup (* cols cw) pad) h color bg outer inset cap popup shift

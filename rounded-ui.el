@@ -117,7 +117,7 @@
              for text = (overlay-get ov 'before-string)
              when (and (= (overlay-start ov) (point-max))
                        (stringp text)
-                       (or (equal text " ") (string-prefix-p " \n" text))
+                       (string-match-p (rx bos " " eol) text)
                        (get-text-property 0 'cursor text))
              return (cons ov 'before-string))))
 
@@ -147,7 +147,7 @@
        while (and fixed (< gap 0) (cdr lines))
        do (let ((tail (car (last lines))))
             (cond
-             ((null (cddr lines))
+             ((length= lines 2)
               (when (<= (length tail) 3) (cl-return))
               (setcar (cdr lines)
                       (concat (substring tail 0 (/ (1- (length tail)) 2)) "…\n")))

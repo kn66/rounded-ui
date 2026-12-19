@@ -4,13 +4,16 @@
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
-;; Enable `rounded-ui-mode' to decorate active minibuffers and child windows.
+;; Enable `rounded-ui-mode' for minibuffers, child frames and the selected tab.
+;; Enable `rounded-ui-tab-bar-mode' alone for just the selected tab.
 
 ;;; Code:
 (require 'cl-lib)
+(require 'color)
 (require 'svg)
+(require 'tab-bar)
 
-(defgroup rounded-ui nil "Decorate transient windows." :group 'frames)
+(defgroup rounded-ui nil "Decorate transient windows and tabs." :group 'frames)
 (defcustom rounded-ui-radius nil
   "Minibuffer corner radius in pixels, or nil for 35% of the line height."
   :type '(choice (const :tag "Automatic" nil) natnum))
@@ -34,6 +37,9 @@
   faces matte origin placed edits prospects mini-limit footer)
 (defvar rounded-ui--windows (make-hash-table :test #'eq))
 (defvar rounded-ui-mode)
+(defvar rounded-ui-tab-bar-mode)
+(defvar rounded-ui--enabled-tabs nil
+  "Non-nil when `rounded-ui-mode' enabled tab rounding itself.")
 
 (defun rounded-ui--radius (height)
   (min (1- height) (or rounded-ui-radius (round (* 0.35 height)))))
@@ -332,6 +338,12 @@
       (set-face-background face (if (eq face 'fringe) bg outer) frame))
     (setf (rounded-ui--state-matte state) (cons bg outer))))
 
+(defun rounded-ui--svg-color (color frame)
+  "Resolve Emacs COLOR on FRAME to a six-digit SVG color."
+  (if-let* ((rgb (color-values color frame)))
+      (apply #'format "#%02x%02x%02x" (mapcar (lambda (v) (ash v -8)) rgb))
+    color))
+
 (defun rounded-ui--refresh (w)
   (let* ((frame (window-frame w))
          (cw (frame-char-width frame))
@@ -348,9 +360,11 @@
          (shift (if popup 0 (- (* cols cw) pad)))
          (m (cons cols cols))
          (state (gethash w rounded-ui--windows))
-         (bg (face-background 'default frame t))
-         (outer (if parent (face-background 'default parent t) bg))
-         (color (face-foreground 'rounded-ui-border frame t)))
+         (bg (rounded-ui--svg-color (face-background 'default frame t) frame))
+         (outer (if parent
+                    (rounded-ui--svg-color (face-background 'default parent t) parent)
+                  bg))
+         (color (rounded-ui--svg-color (face-foreground 'rounded-ui-border frame t) frame)))
     (when (and state (not (eq (current-buffer) (rounded-ui--state-buffer state))))
       (rounded-ui--detach w state)
       (setq state nil))
@@ -438,8 +452,15 @@
 
 ;;;###autoload
 (define-minor-mode rounded-ui-mode
-  "Draw rounded SVG outlines in minibuffers and child frames."
+  "Round minibuffers, child frames and the selected tab."
   :global t :group 'rounded-ui
+  (cond
+   ((and rounded-ui-mode (not rounded-ui-tab-bar-mode))
+    (rounded-ui-tab-bar-mode 1)
+    (setq rounded-ui--enabled-tabs t))
+   ((and (not rounded-ui-mode) rounded-ui--enabled-tabs)
+    (rounded-ui-tab-bar-mode -1)
+    (setq rounded-ui--enabled-tabs nil)))
   (cl-loop for (hook fn depth) in
            '((minibuffer-setup-hook rounded-ui--reserve-rows 90)
              (minibuffer-setup-hook rounded-ui--sync)
@@ -451,6 +472,68 @@
                   (add-hook hook fn depth)
                 (remove-hook hook fn)))
   (rounded-ui--sync))
+
+(defun rounded-ui--tab-fill ()
+  "Return the selected tab background as an SVG color."
+  (let* ((bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
+         (tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default))))
+    (when (equal tab bar)
+      (setq tab (color-name-to-rgb (face-background 'default)))
+      (when (equal tab bar)
+        (setq tab (color-blend
+                   (color-name-to-rgb (face-foreground 'tab-bar-tab nil 'default))
+                   bar 0.18))))
+    (apply #'color-rgb-to-hex (append tab '(2)))))
+
+(defun rounded-ui--tab-cap (height radius fill right)
+  (let ((svg (svg-create radius height)))
+    (svg-rectangle svg (if right (- radius) 0) 0 (* 2 radius) height
+                   :rx radius :ry radius :fill fill)
+    (propertize " " 'face 'tab-bar
+                'display (svg-image svg :ascent 'center :scale 1))))
+
+(defun rounded-ui--tab-radius ()
+  (round (* 0.35 (frame-char-height))))
+
+(defun rounded-ui--size-tabs (resize items)
+  "Reserve both rounded ends when RESIZE distributes space among ITEMS."
+  (if (and (display-graphic-p) (image-type-available-p 'svg)
+           (assq 'current-tab items))
+      (let* ((width (* 2 (rounded-ui--tab-radius)))
+             (space (propertize " " 'display `(space :width (,width)))))
+        (cdr (funcall resize (cons (list 'rounded-ui 'menu-item space) items))))
+    (funcall resize items)))
+
+(defun rounded-ui--format-tab (keymap)
+  "Round the selected tab in KEYMAP after Emacs has sized the tabs."
+  (if-let* (((display-graphic-p)) ((image-type-available-p 'svg))
+            (item (assq 'current-tab keymap))
+            ((eq (cadr item) 'menu-item))
+            ((stringp (nth 2 item))))
+      (let* ((height (frame-char-height))
+             (radius (rounded-ui--tab-radius))
+             (fill (rounded-ui--tab-fill))
+             (rounded (copy-sequence item))
+             (label (copy-sequence (nth 2 item))))
+        (add-face-text-property 0 (length label)
+                                `(:box nil :background ,fill) nil label)
+        (setf (nth 2 rounded)
+              (concat (rounded-ui--tab-cap height radius fill nil)
+                      label (rounded-ui--tab-cap height radius fill t)))
+        (cl-substitute rounded item keymap :test #'eq))
+    keymap))
+
+;;;###autoload
+(define-minor-mode rounded-ui-tab-bar-mode
+  "Round the selected tab in Emacs's standard tab bar."
+  :global t :group 'rounded-ui
+  (if rounded-ui-tab-bar-mode
+      (progn
+        (advice-add 'tab-bar-auto-width :around #'rounded-ui--size-tabs)
+        (advice-add 'tab-bar-make-keymap-1 :filter-return #'rounded-ui--format-tab))
+    (advice-remove 'tab-bar-auto-width #'rounded-ui--size-tabs)
+    (advice-remove 'tab-bar-make-keymap-1 #'rounded-ui--format-tab))
+  (force-mode-line-update t))
 
 (provide 'rounded-ui)
 ;;; rounded-ui.el ends here

@@ -425,7 +425,7 @@
 
 (defun rounded-ui--sync (&rest _)
   (let ((targets (when rounded-ui-mode
-                   (nconc (nreverse (seq-keep #'rounded-ui--popup-window (frame-list)))
+                   (nconc (seq-keep #'rounded-ui--popup-window (visible-frame-list))
                           (ensure-list (active-minibuffer-window))))))
     (maphash (lambda (w s)
                (unless (and (memq w targets)

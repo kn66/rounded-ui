@@ -1,15 +1,20 @@
 # rounded-ui
 
-Give the active Emacs minibuffer and single-window child frames rounded SVG
-borders. Emacs still draws the text, completion candidates, and selection.
-`rounded-ui` uses the existing windows and creates no extra frames.
+Add rounded SVG borders to Emacs. Choose either global mode or use both.
+
+- `rounded-ui-mode` frames the active minibuffer and single-window popups
+  such as Corfu. It also rounds the selected tab when the tab bar is visible.
+- `rounded-ui-window-mode` draws an outline around each ordinary window.
+  It reserves space for the outline outside the window.
 
 ![Rounded borders around the minibuffer and child frames](preview.png)
 
 ## Installation
 
-Use graphical Emacs 31.1 or later with SVG support. All dependencies come
-with Emacs. Add this to your `init.el` and evaluate it or restart Emacs.
+Use graphical Emacs 31.1 or later with SVG support. Emacs includes all
+required dependencies. Corfu and Vertico are optional.
+
+Add this to `init.el`, then evaluate it or restart Emacs.
 
 ```elisp
 (use-package rounded-ui
@@ -17,109 +22,198 @@ with Emacs. Add this to your `init.el` and evaluate it or restart Emacs.
   :ensure nil
   :vc (:url "https://github.com/kn66/rounded-ui.git" :rev :newest)
   :demand t
-  :config (rounded-ui-mode 1))
+  :config
+  (rounded-ui-mode 1))
 ```
 
-On first use, `package-vc` installs the latest commit from the repository's
-default branch. To update, run `M-x package-vc-upgrade RET rounded-ui RET`
-and restart Emacs.
+Press `M-x` or `C-x C-f` to see the minibuffer border. Ordinary echo area
+messages stay unchanged. Run `M-x rounded-ui-mode` to toggle the mode.
 
-Try `M-x` or `C-x C-f` to see the border. Ordinary echo area messages stay
-unchanged. Run `M-x rounded-ui-mode` to toggle the mode.
+To outline [ordinary windows](#rounded-windows) too, run
+`M-x rounded-ui-window-mode`. To enable it at startup, add this form
+after the `use-package` block.
 
-## Rounded active tab
+```elisp
+(with-eval-after-load 'rounded-ui
+  (rounded-ui-window-mode 1))
+```
 
-`rounded-ui-mode` rounds the selected tab whenever the tab bar is visible.
-Run `M-x tab-bar-mode` to show or hide the bar.
+On first use, `package-vc` installs the latest commit from the default
+branch. To update, run `M-x package-vc-upgrade RET rounded-ui RET` and
+restart Emacs.
 
-The selected tab uses the background of `tab-bar-tab` with a corner radius
-of 35% of the frame's character height. If the background matches the tab
-bar, the mode uses the default background or a subtle foreground tint.
-Inactive tabs keep their theme's styling. Terminal frames stay unchanged.
+## Minibuffer and completion
 
-## Balanced minibuffer
-
-With Fido Vertical, Icomplete Vertical, or Vertico, one border surrounds the
-candidate count, input line, and full list of visible candidates. With automatic
-resizing enabled, Fido Vertical and Icomplete Vertical keep the minibuffer
-at a fixed height as you move through candidates or filter the list.
-Wrapped lines and larger fonts leave room for fewer candidates. The
-selected candidate stays in view. If it alone exceeds the available space,
-only its display is shortened. Selecting it still returns the full text.
-Vertico controls its own window height.
-
-The vertical edges use the background of a narrow space in each margin.
-Emacs paints that background over the full row height, even when candidates
-mix font sizes.
+With Fido Vertical, Icomplete Vertical or Vertico, one border surrounds
+the candidate count, input and visible candidates. Emacs still draws the
+text and selection. The sides use the background of a narrow space in
+each margin so the border follows rows of different heights.
 
 ![Fido Vertical candidates with Marginalia annotations](fido.png)
 
-Balanced spacing scales with the frame's line height. The vertical padding
-and corner radius each use 35% of the line height. Horizontal padding uses
-55%. At a line height of 22 px, this gives about 8 px above and below the
-text, 12 px on either side, and an 8 px corner radius.
+With automatic resizing enabled, Fido Vertical and Icomplete Vertical
+keep the minibuffer height stable as you filter or move through the list.
+Wrapped lines and larger fonts leave room for fewer candidates. If the
+selected candidate alone exceeds the available space, its display is
+shortened. Selecting it still returns the full text.
 
-The top and bottom edges each occupy one line. Fido and Icomplete reserve
-these two lines within the minibuffer height limit. Set
-`max-mini-window-height` to an integer to choose the total number of lines.
-The list also respects `icomplete-prospects-height`.
+To adjust the height in Fido Vertical or Icomplete Vertical, set
+`max-mini-window-height` to an integer. The total includes one line for
+each of the top and bottom edges. The list also respects
+`icomplete-prospects-height`. Vertico controls its own window height.
 
-## Minimal child frames
+### Spacing
 
-The package that opens a child frame controls its width and horizontal
-position. `rounded-ui` adds no gap between the candidate list and the
-documentation popup. If you used `rounded-ui-gap` in an earlier version,
-you can remove it from your configuration. Corfu and Vertico are optional.
+By default, the corner radius and vertical padding each use about 35% of
+the line height. Horizontal padding uses 55%. With a 22 px line height,
+that gives an 8 px radius, 8 px above and below the text and 12 px on
+each side.
+
+## Child frames
+
+The package that opens a popup controls its width and horizontal position.
+`rounded-ui-mode` uses the existing child frame and adds no gap between
+adjacent popups. You can remove the old `rounded-ui-gap` setting.
 
 ![Corfu candidates and documentation in adjacent child frames](compact.png)
 
-The side borders use the existing margins. On a side with no margin,
-`rounded-ui` reserves one character column inside the frame. In narrow
-windows, long candidates may be truncated and documentation may wrap
-differently. Existing fringe widths stay intact so Corfu can display its
-scrollbar and selection inside the border.
+The border uses the existing margins. On a side without a margin, the
+mode reserves one character column inside the frame. In narrow popups,
+long candidates may be truncated and documentation may wrap differently.
+Fringe widths stay intact so Corfu can display its scrollbar.
 
-The corners use elliptical arcs with a default horizontal radius of 6 px.
-Changing this radius leaves the top and bottom edges at 4 px each, or less
-for small fonts. When the text fills the frame, the frame can grow by up to
-8 px to keep the last line visible. Popups above the input line grow upward.
-Vertically stacked popups shift only to accommodate the added border height.
+The corners use elliptical arcs. Changing their horizontal radius leaves
+the top and bottom edges at 4 px each, or less for small fonts. When text
+fills a popup, it can grow by up to 8 px to keep the last line visible.
+Popups above the input grow upward. Stacked popups shift to make room for
+the added border height.
+
+If another package controls popup height and position, set
+`rounded-ui-grow-child-frames` to `nil`. The last line or bottom edge may
+then be clipped.
+
+### Scrolling
+
+In a popup without a mode line, the bottom border stays at the window
+edge as documentation scrolls. The sides extend through blank space at
+the end. This also applies when wrapped text fits exactly.
+
+A non-wrapping menu that fits exactly draws the border with its text so
+it can shrink to one row. An existing mode line takes priority, so the
+bottom edge may scroll with the text.
+
+## Rounded active tab
+
+Run `M-x tab-bar-mode` to show or hide the tab bar. `rounded-ui-mode`
+rounds the selected tab without changing the bar's visibility. Inactive
+tabs and terminal frames keep their usual appearance.
+
+The corner radius is 35% of the frame's character height. The selected
+tab uses the background of `tab-bar-tab`. If it matches the tab bar, the
+mode tries the default background, then a subtle foreground tint.
+
+## Rounded windows
+
+`rounded-ui-window-mode` draws a one-pixel outline around the header,
+fringes, margins, line numbers, text and mode line. It leaves buffer
+contents, overlays and cursor movement alone.
+
+The mode widens the frame's internal border and dividers, leaving less
+space for text. Disabling it restores the original frame settings and
+releases all child frames used for outlines.
+
+### Popups and window edges
+
+Each outline uses four narrow child frames called strips. They reuse
+their SVG images while you type or scroll. When a popup crosses an edge,
+the mode splits the strip around it. Each window can display up to six
+strips. If several popups require more, the shortest pieces are omitted.
+
+### Frame reuse and memory
+
+Each parent frame keeps a shared pool of up to six spare strips by
+default. Emacs creates them one at a time while idle. Closing a window
+or popup returns unused strips to the pool.
+
+When you switch tabs, the mode reassigns outlines before redisplay.
+It can retain up to 16 additional strips per parent frame for larger
+saved layouts. The largest layout determines the reserve. Closing that
+tab releases any excess strips.
+
+On PGTK, initial setup and splits that exhaust the pool can take longer.
+Input postpones the next allocation, but creating a frame can briefly
+delay a keystroke.
+
+To reduce memory use, choose one of these settings before enabling the mode.
+
+- Set `rounded-ui-window-tab-cache-limit` to `0` to keep only the regular
+  pool.
+- Set `rounded-ui-window-prewarm-count` to `0` to disable both the pool
+  and the tab reserve. Each window can still reuse its own popup fragments.
 
 ## Customization
 
-Run `M-x customize-group RET rounded-ui RET`. All dimensions are in pixels.
+Run `M-x customize-group RET rounded-ui RET`. Set window options before
+enabling `rounded-ui-window-mode`. Dimensions are in pixels.
 
-| Option or face | Default | Purpose |
+### Minibuffer and child frames
+
+| Option | Default | Effect |
 | --- | --- | --- |
-| `rounded-ui-radius` | `nil` | Minibuffer corner radius. Use `nil` to scale with line height. |
-| `rounded-ui-padding` | `nil` | Horizontal padding inside the minibuffer border. Use `nil` for automatic spacing. |
-| `rounded-ui-inset` | `nil` | Space outside the minibuffer border. Use `nil` for automatic spacing. |
-| `rounded-ui-child-radius` | `6` | Horizontal corner radius for child frames, capped below one character width. |
-| `rounded-ui-grow-child-frames` | `t` | Allow tightly fitted child frames to grow vertically to accommodate the border. |
-| `rounded-ui-border` | Inherits `minibuffer-prompt` | The foreground color of this face sets the border color. |
+| `rounded-ui-radius` | `nil` | Minibuffer corner radius |
+| `rounded-ui-padding` | `nil` | Horizontal padding inside the border |
+| `rounded-ui-inset` | `nil` | Space outside the minibuffer border |
+| `rounded-ui-child-radius` | `6` | Horizontal popup corner radius |
+| `rounded-ui-grow-child-frames` | `t` | Allow popups to grow vertically |
 
-If another package strictly manages frame geometry, set
-`rounded-ui-grow-child-frames` to `nil` to preserve height and position.
-The last line or bottom edge may then be clipped.
+Set the first three options to `nil` for [automatic spacing](#spacing).
+The popup radius stays below one character width.
+
+### Window outlines
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
+| `rounded-ui-window-padding-x` | `9` | Left and right padding |
+| `rounded-ui-window-padding-y` | `11` | Top and bottom padding |
+| `rounded-ui-window-gap` | `6` | Minimum gap between outlines |
+
+Both padding values and the gap have a minimum of 3 px.
+
+### Spare frames
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `rounded-ui-window-prewarm-count` | `6` | Spare strips per parent frame |
+| `rounded-ui-window-tab-cache-limit` | `16` | Extra strips for larger tabs |
+| `rounded-ui-window-prewarm-delay` | `0.5` | Idle seconds before creation |
+| `rounded-ui-window-prewarm-interval` | `0.2` | Minimum interval in seconds |
+
+### Colors
+
+| Face | Attribute | Inherited face or fallback |
+| --- | --- | --- |
+| `rounded-ui-border` | Foreground | `minibuffer-prompt` |
+| `rounded-ui-window-border-active` | Foreground | `minibuffer-prompt` |
+| `rounded-ui-window-border-inactive` | Foreground | Blend of default colors |
+| `rounded-ui-window-background` | Background | `default` |
+
+`rounded-ui-border` colors the minibuffer and popup borders. The inactive
+window outline mixes 25% of the default foreground with 75% of the default
+background. Set its foreground to override the blend. The background of
+`rounded-ui-window-background` colors the outer border and dividers.
 
 ## Display limitations
 
-- Minibuffer corners use a transparency mask. Child frame corners use the
-  parent frame's background color, which may differ from text or translucent
-  backgrounds behind the popup.
-- Child frames use fixed-height SVG strips in the margins, so varying
-  line heights can leave gaps. Custom completion overlays may also leave
-  gaps in the minibuffer. The minibuffer adjusts the border position for fractions of a
-  character width. Actual spacing varies with fonts and fringe widths.
-  Fringes wider than 16 px can leave gaps in the top and bottom edges.
-- In a child frame without a mode line, the bottom border stays at the
-  window edge as documentation scrolls. The sides extend through any blank
-  space at the end. This also applies when wrapped text fits exactly.
-  A non-wrapping menu that fits exactly draws the border with its text so
-  it can shrink to one row. An existing mode line takes priority, so the
-  bottom edge may scroll with the text.
-- If stacked popups exceed the available height, they may overlap near
-  the top of the parent frame. Borders near frame edges may be clipped.
+- **Minibuffer.** Corners use a transparency mask. The mode compensates for
+  fractional character widths, but spacing varies with fonts and fringe
+  widths. Custom completion overlays can leave gaps.
+- **Popup colors.** Corners use the parent frame's background color. It may
+  differ from text or translucent backgrounds behind the popup.
+- **Popup edges.** Fixed-height SVG strips can leave gaps when line heights
+  vary. Fringes wider than 16 px can leave gaps at the top and bottom.
+- **Popup placement.** Stacked popups can overlap near the top of the parent
+  frame if they exceed its height. Borders near frame edges may be clipped.
 
 ## Running the tests
 
@@ -130,4 +224,5 @@ emacs -Q -L . -l rounded-ui-test.el
 ```
 
 Run `M-x ert RET ^rounded-ui- RET`. The tests send keystrokes to the
-minibuffer and create temporary child frames.
+minibuffer and create temporary child frames. Some tests skip when the
+frame is too small for the required window layout.

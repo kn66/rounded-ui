@@ -367,8 +367,7 @@ SIDE and PADDING-Y bound the corners outside the window contents."
 
 (defun rounded-ui--outline-window (window gap popups)
   "Draw the outline of WINDOW using GAP as the background color.
-Exclude areas covered by POPUPS on the same parent frame.
-See `rounded-ui--visible-popups' for the format of POPUPS."
+POPUPS lists (LEFT TOP RIGHT BOTTOM) bounds in parent frame pixels."
   (pcase-let* ((parent (window-frame window))
                (`(,left ,top ,right ,bottom) (window-pixel-edges window))
                (`(,padding-x . ,padding-y) (rounded-ui--border-insets))
@@ -381,8 +380,7 @@ See `rounded-ui--visible-popups' for the format of POPUPS."
                (color (rounded-ui--window-border-color window))
                (origin-x (- left padding-x))
                (origin-y (- top padding-y))
-               (cuts (cl-loop for (frame x1 y1 x2 y2) in popups
-                              when (eq frame parent)
+               (cuts (cl-loop for (x1 y1 x2 y2) in popups
                               collect (list (- x1 origin-x) (- y1 origin-y)
                                             (- x2 origin-x) (- y2 origin-y))))
                (edges `((0 0 ,width ,padding-y)
@@ -529,11 +527,13 @@ Reschedule as needed until all eligible parents have enough strips."
 
 (defun rounded-ui--sync-pools ()
   "Remove unusable strips and update the prewarm timer."
-  (dolist (pool rounded-ui--strip-pools)
-    (if (and rounded-ui-window-mode (frame-live-p (car pool)))
-        (setcdr pool (cl-delete-if #'rounded-ui--discard-stale-strip (cdr pool)))
-      (mapc #'rounded-ui--delete-strip (cdr pool))
-      (setq rounded-ui--strip-pools (delq pool rounded-ui--strip-pools))))
+  (setq rounded-ui--strip-pools
+        (cl-loop for (parent . strips) in rounded-ui--strip-pools
+                 if (and rounded-ui-window-mode (frame-live-p parent))
+                 collect (cons parent
+                               (cl-delete-if #'rounded-ui--discard-stale-strip
+                                             strips))
+                 else do (mapc #'rounded-ui--delete-strip strips)))
 
   (rounded-ui--schedule-prewarm))
 
@@ -551,46 +551,50 @@ COUNT is the number of visible windows on the current tab."
           (min rounded-ui-window-tab-cache-limit (* 4 (- largest count)))
         0))))
 
+(defun rounded-ui--recycle-strips (frame retired count)
+  "Return RETIRED strip vectors to the pool for FRAME with COUNT windows.
+Keep extra strips for larger tabs without increasing idle prewarming."
+  (when (or retired (length> (alist-get frame rounded-ui--strip-pools)
+                             rounded-ui-window-prewarm-count))
+    (let ((limit (+ rounded-ui-window-prewarm-count
+                    (rounded-ui--tab-reserve frame count))))
+      (dolist (strips retired)
+        (seq-doseq (strip strips)
+          (rounded-ui--release-strip strip limit)))
+      (let ((pool (assq frame rounded-ui--strip-pools)))
+        (cl-loop repeat (- (length (cdr pool)) limit)
+                 do (rounded-ui--delete-strip (pop (cdr pool))))))))
+
 ;;; Outline updates
 
 (defun rounded-ui--sync-frame-windows (frame retired)
   "Update outlines on FRAME, reusing RETIRED vectors of strip frames.
 Assign vectors to new windows before releasing any surplus strips."
-  (let ((gap (rounded-ui--gap-color frame)))
+  (let ((gap (rounded-ui--gap-color frame))
+        (popups (cl-loop for (parent . bounds) in rounded-ui--popup-bounds
+                         when (eq parent frame) collect bounds)))
     (rounded-ui--window-style frame gap)
     (let ((windows (window-list frame 'no-minibuf)))
       (dolist (window windows)
-        (when (and retired
-                   (not (gethash window rounded-ui--window-strips-table)))
-          (puthash window (pop retired) rounded-ui--window-strips-table))
-        (rounded-ui--outline-window window gap rounded-ui--popup-bounds))
-
-      ;; Keep only the difference from the largest saved layout.  This
-      ;; limit never increases the number of frames generated on idle.
-      (when (or retired (length> (alist-get frame rounded-ui--strip-pools)
-                                 rounded-ui-window-prewarm-count))
-        (let ((limit (+ rounded-ui-window-prewarm-count
-                        (rounded-ui--tab-reserve frame (length windows)))))
-          (dolist (strips retired)
-            (seq-doseq (strip strips)
-              (rounded-ui--release-strip strip limit)))
-          (let ((pool (assq frame rounded-ui--strip-pools)))
-            (cl-loop repeat (- (length (cdr pool)) limit)
-                     do (rounded-ui--delete-strip (pop (cdr pool))))))))))
+        (when retired
+          (with-memoization (gethash window rounded-ui--window-strips-table)
+            (pop retired)))
+        (rounded-ui--outline-window window gap popups))
+      (rounded-ui--recycle-strips frame retired (length windows)))))
 
 (defun rounded-ui--retire-outlines (parents)
   "Remove inactive outlines and return reusable strips grouped by PARENTS."
   (let (retired)
-    (maphash
-     (lambda (window strips)
-       (unless (and (window-live-p window) (memq (window-frame window) parents))
-         (remhash window rounded-ui--window-strips-table)
-         (let* ((strip (seq-find #'frame-live-p strips))
-                (parent (and strip (frame-parent strip))))
-           (if (memq parent parents)
-               (push strips (alist-get parent retired))
-             (mapc #'rounded-ui--delete-strip strips)))))
-     rounded-ui--window-strips-table)
+    (cl-loop for window being the hash-keys of rounded-ui--window-strips-table
+             using (hash-values strips)
+             unless (and (window-live-p window)
+                         (memq (window-frame window) parents))
+             do (remhash window rounded-ui--window-strips-table)
+             (let* ((strip (seq-find #'frame-live-p strips))
+                    (parent (and strip (frame-parent strip))))
+               (if (memq parent parents)
+                   (push strips (alist-get parent retired))
+                 (mapc #'rounded-ui--delete-strip strips))))
     retired))
 
 (defun rounded-ui--remember-popups ()

@@ -58,9 +58,10 @@ FRAME defaults to the selected frame."
 (defun rounded-ui--svg-color (color frame)
   "Resolve COLOR on FRAME to a six-digit SVG color.
 Return COLOR unchanged if Emacs cannot resolve it."
-  (if-let* ((rgb (color-values color frame)))
-      (apply #'format "#%02x%02x%02x" (mapcar (lambda (v) (ash v -8)) rgb))
-    color))
+  (pcase (color-values color frame)
+    (`(,red ,green ,blue)
+     (format "#%02x%02x%02x" (ash red -8) (ash green -8) (ash blue -8)))
+    (_ color)))
 
 ;;; Border rendering
 
@@ -96,19 +97,13 @@ compensate for a divider above the minibuffer."
 
 ;;;; SVG tiles
 
-(defun rounded-ui--masked-edge-p (geometry part)
-  "Return non-nil if PART uses a transparent inset in GEOMETRY."
-  (and (> (rounded-ui--geometry-inset geometry) 0)
-       (or (eq part 'bottom)
-           (and (eq part 'top) (zerop (rounded-ui--geometry-trim geometry))))))
-
 (defun rounded-ui--svg-view (x y width height)
   "Create a WIDTH by HEIGHT pixel SVG with its view starting at X, Y."
   (svg-create width height :viewBox (format "%d %d %d %d" x y width height)))
 
-(defun rounded-ui--tile (geometry part x width)
+(defun rounded-ui--tile (geometry part x width &optional mask)
   "Render WIDTH pixels starting at X in PART of the border in GEOMETRY.
-The SVG has three rows.  The footer spans the full window width."
+The footer spans the full window width.  MASK makes the inset transparent."
   (pcase-let* (((cl-struct rounded-ui--geometry
                            body-width padding color background outer-background
                            radius popup trim inset window-width)
@@ -118,7 +113,6 @@ The SVG has three rows.  The footer spans the full window width."
                (outline-width (if (eq part 'footer) window-width
                                 (+ body-width (* 2 padding))))
                (offset (if (eq part 'top) (- inset trim) inset))
-               (mask (rounded-ui--masked-edge-p geometry part))
                (corner (min radius (- height offset 1)))
                (svg (rounded-ui--svg-view x y width height)))
     (unless mask
@@ -187,23 +181,26 @@ SHIFT adds space before the left border, in pixels."
   "Return the display string for PART of the border in GEOMETRY.
 PART is `top', `side' or `bottom'."
   (pcase-let* (((cl-struct rounded-ui--geometry
-                           body-width padding color popup shift)
+                           body-width padding color popup shift inset trim)
                 geometry)
-               (side (eq part 'side)))
+               (side (eq part 'side))
+               (mask (pcase part
+                       ('top (and (zerop trim) (> inset 0)))
+                       ('bottom (> inset 0)))))
     (if (and side (not popup))
         (rounded-ui--sides padding color shift)
-      (cl-flet ((tile (x width) (rounded-ui--tile geometry part x width)))
+      (cl-flet ((tile (x width) (rounded-ui--tile geometry part x width mask)))
         (concat
          (rounded-ui--margin 'left-margin (tile (- shift) (+ shift padding)))
          (rounded-ui--margin 'right-margin
                              (tile (+ padding body-width) padding))
          (when (and popup (not side))
            (rounded-ui--popup-fringes part))
-         (unless side
-           (if (rounded-ui--masked-edge-p geometry part)
-               (rounded-ui--rule geometry part)
-             ;; Candidates can pass their faces to overlay strings.
-             (propertize " " 'display (tile padding body-width)
+         (cond
+          (side nil)
+          (mask (rounded-ui--rule geometry part))
+          ;; Candidates can pass their faces to overlay strings.
+          (t (propertize " " 'display (tile padding body-width)
                          'face '(:underline nil :strike-through nil
                                             :overline nil)))))))))
 

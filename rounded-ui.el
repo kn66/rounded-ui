@@ -555,12 +555,12 @@ target list.  Ignore hook arguments."
                    (nconc (seq-keep #'rounded-ui--popup-window
                                     (visible-frame-list))
                           (ensure-list (active-minibuffer-window))))))
-    (maphash (lambda (window state)
-               (unless (and (memq window targets)
-                            (eq (window-buffer window)
-                                (rounded-ui--state-buffer state)))
-                 (rounded-ui--detach window state)))
-             rounded-ui--windows)
+    (cl-loop for window being the hash-keys of rounded-ui--windows
+             using (hash-values state)
+             unless (and (memq window targets)
+                         (eq (window-buffer window)
+                             (rounded-ui--state-buffer state)))
+             do (rounded-ui--detach window state))
 
     (dolist (window targets)
       (when (rounded-ui--svg-supported-p (window-frame window))

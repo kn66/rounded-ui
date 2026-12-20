@@ -53,13 +53,14 @@ non-nil, or the left end otherwise."
      (let* ((height (frame-char-height))
             (radius (rounded-ui--auto-radius height))
             (fill (rounded-ui--tab-fill))
-            (label (copy-sequence name)))
-       (add-face-text-property 0 (length label)
+            (label (concat (rounded-ui--tab-cap height radius fill nil)
+                           name
+                           (rounded-ui--tab-cap height radius fill t))))
+       ;; Each cap occupies one character and keeps the tab bar face.
+       (add-face-text-property 1 (1- (length label))
                                `(:box nil :background ,fill) nil label)
-       (let ((rounded (concat (rounded-ui--tab-cap height radius fill nil)
-                              label (rounded-ui--tab-cap height radius fill t))))
-         (cl-substitute `(current-tab menu-item ,rounded . ,rest)
-                        item keymap :test #'eq))))
+       (cl-substitute `(current-tab menu-item ,label . ,rest)
+                      item keymap :test #'eq)))
     (_ keymap)))
 
 (defun rounded-ui--set-tab-advice (enabled)

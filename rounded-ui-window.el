@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'color)
+(require 'range)
 (require 'seq)
 (require 'svg)
 (require 'rounded-ui-render)
@@ -316,20 +317,21 @@ Order pieces left to right if HORIZONTAL, otherwise top to bottom."
                (start (if horizontal x y))
                (end (+ start (if horizontal width height)))
                (minimum (if horizontal 1 rounded-ui--min-strip-height))
+               ;; Pixel bounds are half-open.  Emacs ranges include both ends.
+               (edge (cons start (1- end)))
                (cuts
                 (cl-loop for (left top right bottom) in popups
                          for cut-left = (- left rounded-ui--strip-tail)
                          when (and (< x right) (< cut-left (+ x width))
                                    (< y bottom) (< top (+ y height)))
-                         collect (if horizontal (cons cut-left right)
-                                   (cons top bottom)))))
-    (cl-loop for (cut-start . cut-end) in
-             (nconc (sort cuts :key #'car) (list (cons end end)))
-             for span = (- cut-start start)
+                         collect (if horizontal (cons cut-left (1- right))
+                                   (cons top (1- bottom))))))
+    (cl-loop for piece in (range-difference edge (sort cuts :key #'car))
+             for offset = (if (consp piece) (car piece) piece)
+             for span = (if (consp piece) (range-length piece) 1)
              when (>= span minimum)
-             collect (if horizontal (list start y span height)
-                       (list x start width span))
-             do (setq start (max start cut-end)))))
+             collect (if horizontal (list offset y span height)
+                       (list x offset width span)))))
 
 (defun rounded-ui--clip-edges (edges cuts)
   "Clip EDGES around popup bounds CUTS and limit the strip count.
@@ -443,6 +445,15 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
                                    (window-divider-first-pixel :foreground)
                                    (window-divider-last-pixel :foreground))
               collect (list face attr (face-attribute face attr frame))))))
+
+(defun rounded-ui--restore-window-styles ()
+  "Restore the frame parameters and face colors saved for window outlines."
+  (pcase-dolist (`(,frame ,params ,faces) rounded-ui--window-frames)
+    (let ((frame-inhibit-implied-resize t))
+      (modify-frame-parameters frame params))
+    (pcase-dolist (`(,face ,attr ,color) faces)
+      (set-face-attribute face frame attr color)))
+  (setq rounded-ui--window-frames nil))
 
 (defun rounded-ui--window-style (frame gap)
   "Reserve space for outlines on FRAME and use GAP as the gap color."
@@ -585,6 +596,15 @@ Assign vectors to new windows before releasing any surplus strips."
              (mapc #'rounded-ui--delete-strip strips)))))
      rounded-ui--window-strips-table)
     retired))
+
+(defun rounded-ui--remember-popups ()
+  "Record PGTK child frames before creating the first outline strips."
+  (unless rounded-ui--window-frames
+    (setq rounded-ui--existing-popups
+          (cl-loop for frame in (frame-list)
+                   when (and (eq (window-system frame) 'pgtk)
+                             (frame-parent frame))
+                   collect (list frame)))))
 
 (defun rounded-ui--redraw-popups ()
   "Redraw previously hidden PGTK popups when they reopen."

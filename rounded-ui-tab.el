@@ -68,13 +68,12 @@ non-nil, or the left end otherwise."
 
 (defun rounded-ui--set-tab-advice (enabled)
   "Install tab sizing and rendering advice when ENABLED, else remove it."
-  (if enabled
-      (progn
-        (advice-add 'tab-bar-auto-width :around #'rounded-ui--size-tabs)
-        (advice-add 'tab-bar-make-keymap-1 :filter-return
-                    #'rounded-ui--format-tab))
-    (advice-remove 'tab-bar-auto-width #'rounded-ui--size-tabs)
-    (advice-remove 'tab-bar-make-keymap-1 #'rounded-ui--format-tab)))
+  (cl-loop for (target where fn) in
+           '((tab-bar-auto-width :around rounded-ui--size-tabs)
+             (tab-bar-make-keymap-1 :filter-return rounded-ui--format-tab))
+           do (if enabled
+                  (advice-add target where fn)
+                (advice-remove target fn))))
 
 (provide 'rounded-ui-tab)
 ;;; rounded-ui-tab.el ends here

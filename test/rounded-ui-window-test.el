@@ -45,6 +45,15 @@ Restore the window layout before restoring the original mode setting."
                  '((0 0 8 30) (0 60 8 20))))
   (should-not (rounded-ui--visible-strips '(0 0 80 10) t '((-1 -1 100 20)))))
 
+(ert-deftest rounded-ui-window-clip-boundaries ()
+  "Keep single horizontal pixels and vertical pieces at least four pixels high."
+  (should (equal (rounded-ui--visible-strips
+                  '(0 0 20 8) t '((4 0 8 8) (12 0 19 8)))
+                 '((0 0 1 8) (8 0 1 8) (19 0 1 8))))
+  (should (equal (rounded-ui--visible-strips
+                  '(0 8 7 20) nil '((0 11 7 16) (0 20 7 24)))
+                 '((0 16 7 4) (0 24 7 4)))))
+
 (ert-deftest rounded-ui-window-keeps-longest-outline-fragments ()
   "Drop the shortest fragment even when the outline is thicker than it."
   (let* ((edges '((0 0 100 12) (0 112 100 12)

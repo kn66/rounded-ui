@@ -622,11 +622,8 @@ with SVG support.  Disabling it restores the saved frame parameters
 and face colors and releases the child frames.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
-  (when (and rounded-ui-window-mode (not rounded-ui--window-frames))
-    (setq rounded-ui--existing-popups
-          (cl-loop for f in (frame-list)
-                   when (and (eq (window-system f) 'pgtk) (frame-parent f))
-                   collect (list f))))
+  (when rounded-ui-window-mode
+    (rounded-ui--remember-popups))
 
   (rounded-ui--set-hooks
    rounded-ui-window-mode
@@ -642,12 +639,7 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
   (rounded-ui--window-sync)
 
   (unless rounded-ui-window-mode
-    (pcase-dolist (`(,frame ,params ,faces) rounded-ui--window-frames)
-      (let ((frame-inhibit-implied-resize t))
-        (modify-frame-parameters frame params))
-      (pcase-dolist (`(,face ,attr ,color) faces)
-        (set-face-attribute face frame attr color)))
-    (setq rounded-ui--window-frames nil)))
+    (rounded-ui--restore-window-styles)))
 
 ;;;###autoload
 (define-minor-mode rounded-ui-mode

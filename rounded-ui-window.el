@@ -619,6 +619,12 @@ Assign vectors to new windows before releasing any surplus strips."
         (redraw-frame frame))
       (setcdr entry window))))
 
+(defun rounded-ui--outline-parent-p (frame)
+  "Return non-nil if FRAME can host ordinary window outlines."
+  (and (not (frame-parent frame))
+       (not (eq (frame-parameter frame 'minibuffer) 'only))
+       (rounded-ui--svg-supported-p frame)))
+
 (defun rounded-ui--window-sync ()
   "Synchronize window outlines with the current frames and popup bounds.
 Reuse strips from closed windows on the same parent frame.
@@ -629,14 +635,8 @@ When the mode is disabled, discard all active and pooled strips."
   (setq rounded-ui--popup-bounds
         (and rounded-ui-window-mode (rounded-ui--visible-popups)))
   (let* ((frame-inhibit-implied-resize t)
-         (parents
-          (when rounded-ui-window-mode
-            (cl-loop for frame in (frame-list)
-                     when (and (not (frame-parent frame))
-                               (not (eq (frame-parameter frame 'minibuffer)
-                                        'only))
-                               (rounded-ui--svg-supported-p frame))
-                     collect frame)))
+         (parents (when rounded-ui-window-mode
+                    (filtered-frame-list #'rounded-ui--outline-parent-p)))
          (retired (rounded-ui--retire-outlines parents)))
     (dolist (frame parents)
       (rounded-ui--sync-frame-windows frame

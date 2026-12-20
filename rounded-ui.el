@@ -604,13 +604,14 @@ when the minibuffer has a decoration state."
 
 ;;; Global minor modes
 
-(defun rounded-ui--set-hooks (enabled hooks)
-  "Add or remove HOOKS according to ENABLED.
-Each entry is (HOOK FUNCTION [DEPTH])."
-  (cl-loop for (hook fn depth) in hooks
-           do (if enabled
-                  (add-hook hook fn depth)
-                (remove-hook hook fn))))
+(defun rounded-ui--set-hooks (enabled bindings)
+  "Add or remove hook BINDINGS according to ENABLED.
+Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
+  (cl-loop for (fn depth . hooks) in bindings
+           do (dolist (hook hooks)
+                (if enabled
+                    (add-hook hook fn depth)
+                  (remove-hook hook fn)))))
 
 ;;;###autoload
 (define-minor-mode rounded-ui-window-mode
@@ -625,15 +626,16 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
 
   (rounded-ui--set-hooks
    rounded-ui-window-mode
-   '((tab-bar-tab-post-select-functions rounded-ui--tab-selected)
-     (pre-redisplay-functions rounded-ui--watch-popups 90)
-     (window-state-change-functions rounded-ui--window-schedule)
-     (tab-bar-tab-pre-close-functions rounded-ui--window-schedule)
-     (after-make-frame-functions rounded-ui--window-schedule)
-     ;; A timer scheduled before deletion can run during PGTK frame teardown.
-     (after-delete-frame-functions rounded-ui--window-schedule)
-     (enable-theme-functions rounded-ui--window-schedule)
-     (disable-theme-functions rounded-ui--window-schedule)))
+   '((rounded-ui--tab-selected 0 tab-bar-tab-post-select-functions)
+     (rounded-ui--watch-popups 90 pre-redisplay-functions)
+     (rounded-ui--window-schedule 0
+                                  window-state-change-functions
+                                  tab-bar-tab-pre-close-functions
+                                  after-make-frame-functions
+                                  ;; Wait for PGTK frame teardown to finish.
+                                  after-delete-frame-functions
+                                  enable-theme-functions
+                                  disable-theme-functions)))
   (rounded-ui--window-sync)
 
   (unless rounded-ui-window-mode
@@ -649,12 +651,13 @@ See `rounded-ui-window-mode' for ordinary window outlines."
 
   (rounded-ui--set-hooks
    rounded-ui-mode
-   '((minibuffer-setup-hook rounded-ui--reserve-rows 90)
-     (minibuffer-setup-hook rounded-ui--sync)
-     (window-state-change-functions rounded-ui--sync)
-     (post-command-hook rounded-ui--sync)
-     (pre-redisplay-functions rounded-ui--pre-redisplay)
-     (minibuffer-exit-hook rounded-ui--exit)))
+   '((rounded-ui--reserve-rows 90 minibuffer-setup-hook)
+     (rounded-ui--sync 0
+                       minibuffer-setup-hook
+                       window-state-change-functions
+                       post-command-hook)
+     (rounded-ui--pre-redisplay 0 pre-redisplay-functions)
+     (rounded-ui--exit 0 minibuffer-exit-hook)))
 
   (rounded-ui--set-tab-advice rounded-ui-mode)
   (force-mode-line-update t)

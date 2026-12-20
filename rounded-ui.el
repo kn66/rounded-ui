@@ -80,10 +80,10 @@ remains, shorten its display text.  LINES may be modified in place."
      ((length= lines 2)
       (when (> (length tail) 3)
         (let ((half (/ (1- (length tail)) 2)))
-          (setcar (cdr lines) (concat (substring tail 0 half) "…\n")))
+          (setf (cadr lines) (concat (substring tail 0 half) "…\n")))
         lines))
      ((text-property-not-all 0 (length tail) 'icomplete-selected nil tail)
-      (setcdr lines (cddr lines))
+      (pop (cdr lines))
       lines)
      (t (nbutlast lines)))))
 

@@ -328,13 +328,14 @@ Order pieces left to right if HORIZONTAL, otherwise top to bottom."
                  (< y bottom) (< top (+ y height)))
         (push (if horizontal (cons left right) (cons top bottom)) cuts)))
 
-    (dolist (cut (nconc (sort cuts :key #'car) (list (cons end end))))
-      (let ((length (- (car cut) start)))
+    (pcase-dolist (`(,cut-start . ,cut-end)
+                   (nconc (sort cuts :key #'car) (list (cons end end))))
+      (let ((length (- cut-start start)))
         (when (>= length minimum)
           (push (if horizontal (list start y length height)
                   (list x start width length))
                 pieces)))
-      (setq start (max start (cdr cut))))
+      (setq start (max start cut-end)))
     (nreverse pieces)))
 
 (defun rounded-ui--clip-edges (edges cuts)
@@ -356,9 +357,9 @@ See `rounded-ui--visible-strips' for the view and popup formats."
              (setq extra (nconc extra (cdr pieces))))
 
     (let ((pieces (nconc (nreverse primary) extra)))
-      (when (> (length pieces) rounded-ui--max-outline-strips)
-        (setq pieces (seq-take (sort pieces :key #'car :lessp #'>)
-                               rounded-ui--max-outline-strips)))
+      (when (length> pieces rounded-ui--max-outline-strips)
+        (setq pieces (ntake rounded-ui--max-outline-strips
+                            (sort pieces :key #'car :lessp #'>))))
       (mapcar #'cdr pieces))))
 
 (defun rounded-ui--outline-radius (width height side padding-y)
@@ -425,13 +426,15 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
   (cl-loop for frame in (visible-frame-list)
            for parent = (frame-parent frame)
            when (and parent (not (frame-parameter frame 'rounded-ui-strip)))
+           ;; On PGTK, `frame-edges' can still report (0, 0) just after
+           ;; a hidden popup moves and becomes visible again.
            collect (pcase-let ((`(,x . ,y) (frame-position frame)))
                      (list parent x y (+ x (frame-pixel-width frame))
                            (+ y (frame-pixel-height frame))))))
 
 (defun rounded-ui--extra-divider-height (frame)
   "Return the extra divider height in pixels for stacked windows on FRAME."
-  (if-let* ((params (cadr (assq frame rounded-ui--window-frames))))
+  (if-let* ((params (car (alist-get frame rounded-ui--window-frames))))
       (let ((single (+ (cdr (rounded-ui--border-insets))
                        (max rounded-ui-window-gap rounded-ui--strip-tail)))
             (original (or (alist-get 'bottom-divider-width params) 0)))
@@ -439,43 +442,40 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
                   (max original single))))
     0))
 
+(defun rounded-ui--original-window-style (frame)
+  "Save and return the original divider parameters and face colors of FRAME."
+  (with-memoization (alist-get frame rounded-ui--window-frames)
+    (list
+     (cl-loop for key in '(internal-border-width right-divider-width
+                           bottom-divider-width)
+              collect (cons key (frame-parameter frame key)))
+     (cl-loop for (face attr) in '((internal-border :background)
+                                   (window-divider :foreground)
+                                   (window-divider-first-pixel :foreground)
+                                   (window-divider-last-pixel :foreground))
+              collect (list face attr (face-attribute face attr frame))))))
+
 (defun rounded-ui--window-style (frame gap)
-  "Reserve space for outlines on FRAME and use GAP as the gap color.
-Save the original frame parameters and face colors on the first call."
+  "Reserve space for outlines on FRAME and use GAP as the gap color."
   ;; Change only this frame.  In particular, leave window-divider-mode alone.
-  (unless (assq frame rounded-ui--window-frames)
-    (let ((params (mapcar (lambda (key) (cons key (frame-parameter frame key)))
-                          '(internal-border-width
-                            right-divider-width bottom-divider-width)))
-          (faces (cl-loop for face in '(internal-border
-                                        window-divider
-                                        window-divider-first-pixel
-                                        window-divider-last-pixel)
-                          for attr = (if (eq face 'internal-border)
-                                         :background :foreground)
-                          collect (list face attr
-                                        (face-attribute face attr frame)))))
-      (push (list frame params faces) rounded-ui--window-frames)))
-
-  (pcase-let ((`(,padding-x . ,padding-y) (rounded-ui--border-insets)))
-    (pcase-dolist (`(,key . ,original)
-                   (cadr (assq frame rounded-ui--window-frames)))
-      (let ((size (+ (max rounded-ui-window-gap rounded-ui--strip-tail)
-                     (pcase key
-                       ('right-divider-width (* 2 padding-x))
-                       ('bottom-divider-width
-                        (if (cl-every (lambda (window)
-                                        (window-at-side-p window 'bottom))
-                                      (window-list frame 'no-minibuf))
-                            padding-y
-                          (* 2 padding-y)))
-                       ('internal-border-width (max padding-x padding-y))))))
-        (setq size (max size (or original 0)))
+  (pcase-let* ((`(,params ,faces) (rounded-ui--original-window-style frame))
+               (`(,padding-x . ,padding-y) (rounded-ui--border-insets))
+               (spacing (max rounded-ui-window-gap rounded-ui--strip-tail)))
+    (pcase-dolist (`(,key . ,original) params)
+      (let* ((padding
+              (pcase key
+                ('internal-border-width (max padding-x padding-y))
+                ('right-divider-width (* 2 padding-x))
+                ('bottom-divider-width
+                 (if (cl-loop for window in (window-list frame 'no-minibuf)
+                              always (window-at-side-p window 'bottom))
+                     padding-y
+                   (* 2 padding-y)))))
+             (size (max (+ spacing padding) (or original 0))))
         (unless (equal size (frame-parameter frame key))
-          (set-frame-parameter frame key size)))))
+          (set-frame-parameter frame key size))))
 
-  (dolist (entry (nth 2 (assq frame rounded-ui--window-frames)))
-    (pcase-let ((`(,face ,attr ,_) entry))
+    (pcase-dolist (`(,face ,attr ,_) faces)
       (unless (equal gap (face-attribute face attr frame))
         (set-face-attribute face frame attr gap)))))
 
@@ -548,11 +548,13 @@ COUNT is the number of visible windows on the current tab."
   (if (or (zerop rounded-ui-window-prewarm-count)
           (zerop rounded-ui-window-tab-cache-limit))
       0
-    (let ((largest count))
-      (dolist (tab (frame-parameter frame 'tabs))
-        (when-let* ((state (alist-get 'ws (cdr tab))))
-          (setq largest (max largest (length (window-state-buffers state))))))
-      (min rounded-ui-window-tab-cache-limit (* 4 (- largest count))))))
+    (let ((largest
+           (cl-loop for tab in (frame-parameter frame 'tabs)
+                    for state = (alist-get 'ws (cdr tab))
+                    when state maximize (length (window-state-buffers state)))))
+      (if (and largest (> largest count))
+          (min rounded-ui-window-tab-cache-limit (* 4 (- largest count)))
+        0))))
 
 ;;; Outline updates
 
@@ -636,8 +638,7 @@ When the mode is disabled, discard all active and pooled strips."
                                       (nreverse (alist-get frame retired)))))
 
   (setq rounded-ui--window-frames
-        (cl-delete-if-not (lambda (entry) (frame-live-p (car entry)))
-                          rounded-ui--window-frames))
+        (cl-delete-if-not #'frame-live-p rounded-ui--window-frames :key #'car))
   (rounded-ui--sync-pools)
   (rounded-ui--redraw-popups))
 

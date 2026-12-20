@@ -441,7 +441,7 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
   (with-memoization (alist-get frame rounded-ui--window-frames)
     (list
      (cl-loop for key in '(internal-border-width right-divider-width
-                           bottom-divider-width)
+                                                 bottom-divider-width)
               collect (cons key (frame-parameter frame key)))
      (cl-loop for (face attr) in '((internal-border :background)
                                    (window-divider :foreground)

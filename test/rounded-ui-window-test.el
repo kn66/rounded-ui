@@ -375,7 +375,7 @@ Restore the window layout before restoring the original mode setting."
                      ;; Pending input can interrupt `sit-for' before redisplay.
                      (cl-loop repeat 100
                               do (redisplay t)
-                                 (sleep-for 0.01)
+                              (sleep-for 0.01)
                               for frames = (strips)
                               for clipped = (not (seq-some #'crosses frames))
                               until (and frames (eq visible clipped)))))

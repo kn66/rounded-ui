@@ -205,7 +205,7 @@ PART is `top', `side' or `bottom'."
              ;; Candidates can pass their faces to overlay strings.
              (propertize " " 'display (tile padding body-width)
                          'face '(:underline nil :strike-through nil
-                                    :overline nil)))))))))
+                                            :overline nil)))))))))
 
 (provide 'rounded-ui-render)
 ;;; rounded-ui-render.el ends here

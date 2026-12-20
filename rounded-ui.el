@@ -100,7 +100,6 @@ CANDIDATES is the pair returned by `rounded-ui--candidates'.  Add SIDE to
 each candidate row and BOTTOM below the list.  If vertical Icomplete
 overflows its allotted height, trim candidates around the selection."
   (pcase-let* ((`(,overlay . ,property) candidates)
-               (lines (string-lines (overlay-get overlay property) nil t))
                (line-height (frame-char-size window))
                (fixed (and resize-mini-windows (eq property 'after-string)))
                (target-height
@@ -112,13 +111,14 @@ overflows its allotted height, trim candidates around the selection."
                (gap nil))
     (cl-letf (((overlay-get overlay property)))
       (cl-loop
+       for lines = (string-lines (overlay-get overlay property) nil t)
+       then (rounded-ui--trim-candidates lines)
+       while lines
        do (setq prefix (rounded-ui--candidate-rows lines side))
-          (overlay-put overlay property (concat prefix bottom))
-          (setq gap (- target-height (cdr (window-text-pixel-size window))
-                       line-height))
-       while (and fixed (< gap 0) (cdr lines))
-       do (setq lines (rounded-ui--trim-candidates lines))
-       while lines))
+       (overlay-put overlay property (concat prefix bottom))
+       (setq gap (- target-height (cdr (window-text-pixel-size window))
+                    line-height))
+       while (and fixed (< gap 0) (cdr lines))))
 
     (rounded-ui--edit
      state overlay property
@@ -339,26 +339,28 @@ When FIXED is non-nil, try to pin the bottom edge to the mode line."
               (list (concat top break side) side bottom))))
     (rounded-ui--state-rows state)))
 
-(defun rounded-ui--draw-sides (window state side start end)
-  "Add SIDE to lines after the first in WINDOW between START and END.
-Record the overlays in STATE.  Preserve existing line prefixes by
-using individual overlays in the minibuffer and on prefixed text."
-  (if (or (window-minibuffer-p window) line-prefix
-          (get-char-property start 'line-prefix window)
-          (< (next-single-char-property-change start 'line-prefix nil end) end))
-      (save-excursion
-        (goto-char start)
-        (cl-loop repeat (window-body-height window)
-                 while (and (zerop (forward-line 1)) (bolp))
-                 unless (and (eobp) (not (window-minibuffer-p window)))
-                 do (rounded-ui--put window state (point) 'before-string side)))
-    (when (< (1+ start) end)
-      (rounded-ui--put window state (1+ start) 'line-prefix side end))))
+(defun rounded-ui--draw-sides (window state side)
+  "Add SIDE after the first line in WINDOW and advance to the bottom edge.
+Record overlays in STATE.  Use individual overlays in the minibuffer
+and on prefixed lines to preserve existing line prefixes."
+  (let* ((start (point))
+         (bottom (pos-bol (1+ (window-body-height window))))
+         (end (min (1+ bottom) (point-max)))
+         (mini (window-minibuffer-p window)))
+    (if (or mini line-prefix (get-char-property start 'line-prefix window)
+            (< (next-single-char-property-change start 'line-prefix nil end) end))
+        (save-match-data
+          (while (and (< (point) bottom) (search-forward "\n" bottom t))
+            (when (or mini (not (eobp)))
+              (rounded-ui--put window state (point) 'before-string side))))
+      (when (< (1+ start) end)
+        (rounded-ui--put window state (1+ start) 'line-prefix side end)))
+    (goto-char bottom)))
 
 (defun rounded-ui--bottom-string (window side bottom footer)
   "Return the text after the last line of WINDOW.
 With a fixed FOOTER, extend SIDE down to it.  Otherwise append BOTTOM."
-  (let ((after-newline (and (bolp) (not (bobp)))))
+  (let ((after-newline (eq (char-before) ?\n)))
     (cond
      (footer
       (concat (unless after-newline "\n")
@@ -387,10 +389,7 @@ overlay and property returned by `rounded-ui--candidates', or nil."
       (when (and footer (not truncate-lines) (not wrap-prefix))
         (rounded-ui--put window state (point) 'wrap-prefix side (point-max)))
 
-      (let ((start (point)))
-        (forward-line (window-body-height window))
-        (rounded-ui--draw-sides window state side start
-                                (min (1+ (point)) (point-max))))
+      (rounded-ui--draw-sides window state side)
 
       (cond
        (candidates

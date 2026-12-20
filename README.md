@@ -119,8 +119,9 @@ fringes, margins, line numbers, text and mode line. It leaves buffer
 contents, overlays and cursor movement alone.
 
 The mode widens the frame's internal border and dividers, leaving less
-space for text. Disabling it restores the original frame settings and
-releases all child frames used for outlines.
+space for text. Disabling it releases all outline frames and restores the
+previous border widths and face colors. It preserves changes you or a
+theme made to these settings while the mode was active.
 
 ### Popups and window edges
 

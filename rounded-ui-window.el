@@ -401,7 +401,8 @@ POPUPS lists (LEFT TOP RIGHT BOTTOM) bounds in parent frame pixels."
   "Timer for the pending outline update, or nil.")
 
 (defvar rounded-ui--window-frames nil
-  "Original frame parameters and face colors, keyed by parent frame.")
+  "Alist of (FRAME PARAMS FACES) for window outlines.
+Each parameter and face attribute stores (ORIGINAL . APPLIED).")
 
 (defvar rounded-ui--popup-bounds nil
   "Popup bounds returned by `rounded-ui--visible-popups' at the last update.")
@@ -427,45 +428,51 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
   (if-let* ((params (car (alist-get frame rounded-ui--window-frames))))
       (let ((single (+ (cdr (rounded-ui--border-insets))
                        (max rounded-ui-window-gap rounded-ui--strip-tail)))
-            (original (or (alist-get 'bottom-divider-width params) 0)))
+            (original (or (car (alist-get 'bottom-divider-width params)) 0)))
         (max 0 (- (frame-parameter frame 'bottom-divider-width)
                   (max original single))))
     0))
 
-(defun rounded-ui--original-window-style (frame)
-  "Save and return the original divider parameters and face colors of FRAME."
+(defun rounded-ui--saved-window-style (frame)
+  "Return mutable parameter and face records for FRAME."
   (with-memoization (alist-get frame rounded-ui--window-frames)
-    (list
-     (cl-loop for key in '(internal-border-width right-divider-width
-                                                 bottom-divider-width)
-              collect (cons key (frame-parameter frame key)))
-     (cl-loop for (face attr) in '((internal-border :background)
-                                   (window-divider :foreground)
-                                   (window-divider-first-pixel :foreground)
-                                   (window-divider-last-pixel :foreground))
-              collect (list face attr (face-attribute face attr frame))))))
+    (copy-tree '(((internal-border-width nil)
+                  (right-divider-width nil)
+                  (bottom-divider-width nil))
+                 ((internal-border :background nil)
+                  (window-divider :foreground nil)
+                  (window-divider-first-pixel :foreground nil)
+                  (window-divider-last-pixel :foreground nil))))))
 
 (defun rounded-ui--restore-window-styles ()
-  "Restore the frame parameters and face colors saved for window outlines."
+  "Restore only frame settings that still match the values we applied."
   (pcase-dolist (`(,frame ,params ,faces) rounded-ui--window-frames)
     (let ((frame-inhibit-implied-resize t))
-      (modify-frame-parameters frame params))
-    (pcase-dolist (`(,face ,attr ,color) faces)
-      (set-face-attribute face frame attr color)))
+      (modify-frame-parameters
+       frame (cl-loop for (key original . applied) in params
+                      when (equal applied (frame-parameter frame key))
+                      collect (cons key original))))
+    (pcase-dolist (`(,face ,attr ,original . ,applied) faces)
+      (when (equal applied (face-attribute face attr frame))
+        (set-face-attribute face frame attr original))))
   (setq rounded-ui--window-frames nil))
 
 (defun rounded-ui--window-style (frame gap)
   "Reserve space for outlines on FRAME and use GAP as the gap color."
   ;; Change only this frame.  In particular, leave window-divider-mode alone.
-  (pcase-let* ((`(,params ,faces) (rounded-ui--original-window-style frame))
+  (pcase-let* ((`(,params ,faces) (rounded-ui--saved-window-style frame))
                (`(,padding-x . ,padding-y) (rounded-ui--border-insets))
                (spacing (max rounded-ui-window-gap rounded-ui--strip-tail))
                (windows (window-list frame 'no-minibuf)))
     (cl-flet ((reserve (key padding)
-                (let* ((original (or (alist-get key params) 0))
-                       (size (max original (+ spacing padding))))
-                  (unless (equal size (frame-parameter frame key))
-                    (set-frame-parameter frame key size)))))
+                (let ((saved (alist-get key params))
+                      (current (frame-parameter frame key)))
+                  (unless (equal current (cdr saved))
+                    (setcar saved current))
+                  (let ((size (max (or (car saved) 0) (+ spacing padding))))
+                    (unless (equal size current)
+                      (set-frame-parameter frame key size))
+                    (setcdr saved size)))))
       (reserve 'internal-border-width (max padding-x padding-y))
       (reserve 'right-divider-width (* 2 padding-x))
       (reserve 'bottom-divider-width
@@ -473,9 +480,13 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
                    padding-y
                  (* 2 padding-y))))
 
-    (pcase-dolist (`(,face ,attr ,_) faces)
-      (unless (equal gap (face-attribute face attr frame))
-        (set-face-attribute face frame attr gap)))))
+    (pcase-dolist (`(,face ,attr . ,saved) faces)
+      (let ((current (face-attribute face attr frame)))
+        (unless (equal current (cdr saved))
+          (setcar saved current))
+        (unless (equal gap current)
+          (set-face-attribute face frame attr gap))
+        (setcdr saved gap)))))
 
 (defun rounded-ui--gap-color (frame)
   "Return the SVG color between window outlines on FRAME."

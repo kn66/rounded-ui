@@ -23,12 +23,14 @@
   "Snapshot of the text, viewport and border inputs at the last redraw.
 Height is the window body height in pixels.  Start, min and max are
 buffer positions."
-  tick geometry candidates start height min max line-prefix wrap-prefix)
+  tick geometry candidates start height min max line-prefix wrap-prefix
+  truncate-lines footer)
 
 (cl-defstruct rounded-ui--state
   "Saved settings and cached border rows for one decorated window.
 Key tracks changes that require new overlays.  Row-cache holds the
-last border strings and their key as ((FIXED . GEOMETRY) . ROWS).
+last border strings as (GEOMETRY . ROWS).  Footer holds the original
+mode line parameter, replacement and geometry while pinned.
 Margins and fringes hold the original values.  Applied and outside
 hold the last values installed by this mode."
   buffer margins applied fringes outside
@@ -94,36 +96,38 @@ remains, shorten its display text.  LINES may be modified in place."
     (put-text-property 0 (length text) 'wrap-prefix side text)
     text))
 
-(defun rounded-ui--decorate-list (window state candidates side bottom)
-  "Fit the list in WINDOW and record its overlay edit in STATE.
-CANDIDATES is the pair returned by `rounded-ui--candidates'.  Add SIDE to
-each candidate row and BOTTOM below the list.  If vertical Icomplete
-overflows its allotted height, trim candidates around the selection."
-  (pcase-let* ((`(,overlay . ,property) candidates)
-               (line-height (frame-char-size window))
-               (fixed (and resize-mini-windows (eq property 'after-string)))
-               (target-height
-                (if fixed
-                    (* line-height (min (floor (max-mini-window-lines))
-                                        (+ 2 icomplete-prospects-height)))
-                  (window-body-height window t)))
-               (prefix nil)
-               (gap nil))
+(defun rounded-ui--fit-candidates (window overlay property side bottom)
+  "Return (ROWS . GAP) for the candidates in PROPERTY of OVERLAY.
+Measure ROWS with SIDE and BOTTOM in WINDOW, trimming vertical Icomplete
+around the selection until it fits.  GAP is the pixel padding to add, or nil."
+  (let* ((line-height (frame-char-size window))
+         (fixed (and resize-mini-windows (eq property 'after-string)))
+         (pad (or fixed (not (eq resize-mini-windows t))))
+         (target (if fixed
+                     (* line-height (min (floor (max-mini-window-lines))
+                                         (+ 2 icomplete-prospects-height)))
+                   (window-body-height window t))))
     (cl-letf (((overlay-get overlay property)))
-      (cl-loop
-       for lines = (string-lines (overlay-get overlay property) nil t)
-       then (rounded-ui--trim-candidates lines)
-       while lines
-       do (setq prefix (rounded-ui--candidate-rows lines side))
-       (overlay-put overlay property (concat prefix bottom))
-       (setq gap (- target-height (cdr (window-text-pixel-size window))
-                    line-height))
-       while (and fixed (< gap 0) (cdr lines))))
+      (cl-loop for lines = (string-lines (overlay-get overlay property) nil t)
+               then (rounded-ui--trim-candidates lines)
+               while lines
+               for rows = (rounded-ui--candidate-rows lines side)
+               do (overlay-put overlay property (concat rows bottom))
+               for gap = (- target (cdr (window-text-pixel-size window))
+                            line-height)
+               while (and fixed (< gap 0) (cdr lines))
+               finally return (cons rows (and pad (> gap 0) gap))))))
 
+(defun rounded-ui--decorate-list (window state candidates side bottom)
+  "Add SIDE and BOTTOM to CANDIDATES in WINDOW and save the edit in STATE."
+  (pcase-let* ((`(,overlay . ,property) candidates)
+               (`(,rows . ,gap)
+                (rounded-ui--fit-candidates window overlay property
+                                            side bottom)))
     (rounded-ui--edit
      state overlay property
-     (concat prefix
-             (when (and (> gap 0) (or fixed (not (eq resize-mini-windows t))))
+     (concat rows
+             (when gap
                (concat side
                        (propertize " " 'display `(space :height (,gap)))
                        (propertize "\n" 'face '(:height 1))))
@@ -174,9 +178,8 @@ match the values applied by Rounded UI."
       (when (and (eq (window-buffer window) buffer)
                  (equal (window-margins window) applied))
         (set-window-margins window (car margins) (cdr margins)))
-      (when (and footer (eq (window-parameter window 'mode-line-format)
-                            (cdr footer)))
-        (set-window-parameter window 'mode-line-format (car footer)))
+      (when footer
+        (rounded-ui--sync-footer window state nil))
       (when (equal (window-fringes window) outside)
         (apply #'set-window-fringes window fringes))
       (rounded-ui--restore-frame (window-frame window) state)))
@@ -300,33 +303,37 @@ position in the same parent frame.  Keep the popup within the parent."
 
 ;;;; Popup footer
 
-(defun rounded-ui--footer (window state geometry)
-  "Pin the bottom of GEOMETRY to WINDOW if its mode line is unused.
-Save the original and replacement mode line parameters in STATE."
-  (let ((current (window-parameter window 'mode-line-format))
-        (saved (rounded-ui--state-footer state)))
-    (when (if saved
-              (eq current (cdr saved))
-            (or (eq current 'none) (not (or current mode-line-format))))
+(defun rounded-ui--sync-footer (window state geometry)
+  "Pin the bottom of GEOMETRY to WINDOW, or release it if GEOMETRY is nil.
+Restore the original mode line only while STATE owns its replacement."
+  (pcase-let* ((current (window-parameter window 'mode-line-format))
+               (saved (rounded-ui--state-footer state))
+               (`(,original ,line ,previous) saved))
+    (cond
+     ((and saved (not (eq current line)))
+      (setf (rounded-ui--state-footer state) nil))
+     ((not geometry)
+      (when saved
+        (set-window-parameter window 'mode-line-format original)
+        (setf (rounded-ui--state-footer state) nil)))
+     ((and (not (equal geometry previous))
+           (or saved (eq current 'none) (not (or current mode-line-format))))
       (let* ((width (rounded-ui--geometry-window-width geometry))
              (image (rounded-ui--tile geometry 'footer 0 width))
              (face '(:height 1 :box nil :underline nil :overline nil))
-             (line (list (propertize " " 'display image 'face face))))
-        (set-window-parameter window 'mode-line-format line)
+             (replacement (list (propertize " " 'display image 'face face))))
+        (set-window-parameter window 'mode-line-format replacement)
         (setf (rounded-ui--state-footer state)
-              (cons (if saved (car saved) current) line))))))
+              (list (if saved original current) replacement geometry)))))))
 
 ;;; Border rendering and redisplay
 
 ;;;; Cached rows and overlays
 
-(defun rounded-ui--border-rows (window state geometry fixed)
-  "Return the top, side and bottom strings for WINDOW as a list.
-Reuse the rows in STATE while GEOMETRY and FIXED are unchanged.
-When FIXED is non-nil, try to pin the bottom edge to the mode line."
-  (let ((key (cons fixed geometry))
-        (cache (rounded-ui--state-row-cache state)))
-    (if (equal key (car cache))
+(defun rounded-ui--border-rows (state geometry)
+  "Reuse the top, side and bottom strings in STATE while GEOMETRY matches."
+  (let ((cache (rounded-ui--state-row-cache state)))
+    (if (equal geometry (car cache))
         (cdr cache)
       (let* ((top (rounded-ui--row geometry 'top))
              (side (rounded-ui--row geometry 'side))
@@ -335,9 +342,7 @@ When FIXED is non-nil, try to pin the bottom edge to the mode line."
              (break (propertize "\n" 'line-height (list height)
                                 'face '(:height 1)))
              (rows (list (concat top break side) side bottom)))
-        (when fixed
-          (rounded-ui--footer window state geometry))
-        (setf (rounded-ui--state-row-cache state) (cons key rows))
+        (setf (rounded-ui--state-row-cache state) (cons geometry rows))
         rows))))
 
 (defun rounded-ui--draw-sides (window state side)
@@ -370,13 +375,12 @@ With a fixed FOOTER, extend SIDE down to it.  Otherwise append BOTTOM."
      ((and after-newline (not (window-minibuffer-p window))) bottom)
      (t (concat (propertize " " 'cursor t) "\n" bottom)))))
 
-(defun rounded-ui--draw (window state geometry fixed candidates)
+(defun rounded-ui--draw (window state geometry candidates)
   "Replace the border overlays in WINDOW using STATE and GEOMETRY.
-FIXED requests a mode line footer for a popup.  CANDIDATES is the
-overlay and property returned by `rounded-ui--candidates', or nil."
+CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
   (rounded-ui--clear state)
   (pcase-let* ((`(,top ,side ,bottom)
-                (rounded-ui--border-rows window state geometry fixed))
+                (rounded-ui--border-rows state geometry))
                (footer (rounded-ui--state-footer state)))
     (save-excursion
       (goto-char (window-start window))
@@ -529,6 +533,10 @@ Call with the buffer of WINDOW current."
 
 (defun rounded-ui--redraw (window state geometry)
   "Draw WINDOW with GEOMETRY if its display inputs differ from STATE."
+  (when (rounded-ui--geometry-popup geometry)
+    (rounded-ui--sync-footer
+     window state (and (rounded-ui--fixed-footer-p (window-frame window) state)
+                       geometry)))
   (let* ((candidates (and (window-minibuffer-p window)
                           (rounded-ui--candidates)))
          (key (make-rounded-ui--redraw-key
@@ -537,12 +545,11 @@ Call with the buffer of WINDOW current."
                :start (window-start window)
                :height (window-body-height window t)
                :min (point-min) :max (point-max)
-               :line-prefix line-prefix :wrap-prefix wrap-prefix)))
+               :line-prefix line-prefix :wrap-prefix wrap-prefix
+               :truncate-lines truncate-lines
+               :footer (and (rounded-ui--state-footer state) t))))
     (when (rounded-ui--redraw-needed-p state key)
-      (let ((fixed (and (rounded-ui--geometry-popup geometry)
-                        (rounded-ui--fixed-footer-p (window-frame window)
-                                                    state))))
-        (rounded-ui--draw window state geometry fixed candidates))
+      (rounded-ui--draw window state geometry candidates)
       (setf (rounded-ui--state-key state) key))))
 
 ;;;; Synchronization hooks
@@ -575,6 +582,8 @@ target list.  Ignore hook arguments."
     (unless (and-let* ((state (gethash window rounded-ui--windows))
                        (key (rounded-ui--state-key state)))
               (and (eq (current-buffer) (rounded-ui--state-buffer state))
+                   (eq truncate-lines
+                       (rounded-ui--redraw-key-truncate-lines key))
                    (equal (window-start window)
                           (rounded-ui--redraw-key-start key))
                    (eql (buffer-chars-modified-tick)
@@ -617,8 +626,8 @@ Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
 (define-minor-mode rounded-ui-window-mode
   "Draw an outline outside each ordinary window using child frames.
 This global mode reserves space around windows on graphical frames
-with SVG support.  Disabling it restores the saved frame parameters
-and face colors and releases the child frames.
+with SVG support.  Disabling it releases the child frames and restores
+only frame parameters and face colors still set by this mode.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
   (when rounded-ui-window-mode

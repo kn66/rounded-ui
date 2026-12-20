@@ -256,6 +256,32 @@
           (should (= after 12)))
       (rounded-ui-mode -1))))
 
+(defun rounded-ui-test--read-fido (prompt choices initial &rest steps)
+  "Read from CHOICES with PROMPT and INITIAL input.
+Each step receives the candidate text and window.  Return nil to wait
+for another redisplay or a list of input events to advance."
+  (let (timer unread-command-events)
+    (cl-flet ((advance ()
+                (when (and steps (current-idle-time)
+                           (not unread-command-events))
+                  (redisplay t)
+                  (when-let* ((window (active-minibuffer-window))
+                              ((overlayp icomplete-overlay))
+                              ((eq (overlay-buffer icomplete-overlay)
+                                   (window-buffer window)))
+                              (text (overlay-get icomplete-overlay
+                                                 'after-string))
+                              (keys (funcall (car steps) text window)))
+                    (pop steps)
+                    (setq unread-command-events keys)))))
+      (unwind-protect
+          (with-timeout (5 (ert-fail (format "Fido timed out with %d steps left"
+                                             (length steps))))
+            (minibuffer-with-setup-hook
+                (lambda () (setq timer (run-at-time 0.02 0.02 #'advance)))
+              (completing-read prompt choices nil t initial)))
+        (when timer (cancel-timer timer))))))
+
 (ert-deftest rounded-ui-fido-vertical ()
   "Fit the Fido counter, bordered candidates and bottom edge in the minibuffer."
   (skip-unless (rounded-ui-test--svg-display-p))
@@ -268,18 +294,15 @@
           (fido-vertical-mode 1)
           (rounded-ui-mode 1)
 
-          (minibuffer-with-setup-hook
-              (lambda ()
-                (run-at-time
-                 0.35 nil
-                 (lambda ()
-                   (let ((window (active-minibuffer-window)))
-                     (setq before (overlay-get icomplete-overlay 'before-string)
-                           after (overlay-get icomplete-overlay 'after-string)
-                           fits (<= (cdr (window-text-pixel-size window))
-                                    (window-body-height window t))
-                           unread-command-events '(13))))))
-            (completing-read "Choose: " choices nil t "item-"))
+          (rounded-ui-test--read-fido
+           "Choose: " choices "item-"
+           (lambda (text window)
+             (when (string-match-p "item-01" text)
+               (setq before (overlay-get icomplete-overlay 'before-string)
+                     after text
+                     fits (<= (cdr (window-text-pixel-size window))
+                              (window-body-height window t)))
+               '(13))))
 
           (should (string-match-p "\n.*1/40" before))
           (should (string-match-p "item-01" after))
@@ -301,7 +324,6 @@
 
   (let ((resize-mini-windows t)
         (max-mini-window-height 9)
-        (window (minibuffer-window))
         (choices (list "test-01"
                        (concat "test-02" (make-string (frame-width) ?x))
                        (propertize "test-03" 'face '(:height 1.5))))
@@ -311,23 +333,20 @@
           (fido-vertical-mode 1)
           (rounded-ui-mode 1)
 
-          (minibuffer-with-setup-hook
-              (lambda ()
-                (run-at-time
-                 0.25 nil
-                 (lambda ()
-                   (setq full-pixels (cdr (window-text-pixel-size window))
-                         initial (window-body-height window t)
-                         unread-command-events '(?0 ?1))))
-
-                (run-at-time
-                 0.55 nil
-                 (lambda ()
-                   (setq filtered-pixels (cdr (window-text-pixel-size window))
-                         narrowed (overlay-get icomplete-overlay 'after-string)
-                         height (window-body-height window t)
-                         unread-command-events '(13)))))
-            (completing-read "Test: " choices nil t "test-"))
+          (rounded-ui-test--read-fido
+           "Test: " choices "test-"
+           (lambda (text window)
+             (when (string-match-p "test-02" text)
+               (setq full-pixels (cdr (window-text-pixel-size window))
+                     initial (window-body-height window t))
+               '(?0 ?1)))
+           (lambda (text window)
+             (when (and (string-match-p "test-01" text)
+                        (not (string-match-p "test-02" text)))
+               (setq filtered-pixels (cdr (window-text-pixel-size window))
+                     narrowed text
+                     height (window-body-height window t))
+               '(13))))
 
           (should (equal height initial))
           (should (string-match-p "test-01" narrowed))
@@ -358,23 +377,22 @@
 
           (minibuffer-with-setup-hook
               (lambda ()
-                (window-resize window (- 1 (window-total-height window)))
-                (run-at-time
-                 0.25 nil
-                 (lambda ()
-                   (redisplay t)
-                   (setq initial (window-body-height window t)
-                         first (overlay-get icomplete-overlay 'after-string)
-                         unread-command-events '(?\C-n ?\C-n ?\C-n))))
-
-                (run-at-time
-                 0.55 nil
-                 (lambda ()
-                   (setq displayed (overlay-get icomplete-overlay 'after-string)
-                         height (window-body-height window t)
-                         pixels (cdr (window-text-pixel-size window))
-                         unread-command-events '(13)))))
-            (setq result (completing-read "Choose: " choices nil t)))
+                (window-resize window (- 1 (window-total-height window))))
+            (setq result
+                  (rounded-ui-test--read-fido
+                   "Choose: " choices nil
+                   (lambda (text win)
+                     (when (and (string-match-p (car choices) text)
+                                (= (window-body-height win t)
+                                   (* 7 (frame-char-height))))
+                       (setq initial (window-body-height win t) first text)
+                       '(?\C-n ?\C-n ?\C-n)))
+                   (lambda (text win)
+                     (when (string-match-p "4x+…" text)
+                       (setq displayed text
+                             height (window-body-height win t)
+                             pixels (cdr (window-text-pixel-size win)))
+                       '(13))))))
 
           (should (= initial height (* 7 (frame-char-height))))
           (should (<= pixels height))
@@ -554,6 +572,37 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
 
     (rounded-ui-mode -1)
     (should-not (window-parameter window 'mode-line-format))))
+
+(ert-deftest rounded-ui-popup-switches-footer ()
+  "Update the footer when wrapping changes without editing the buffer."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 56 10)
+    (setq-local mode-line-format nil truncate-lines nil)
+    (insert (make-string 9 ?\n) "Last line")
+    (goto-char 1)
+    (set-window-buffer window (current-buffer))
+    (redisplay t)
+    (rounded-ui-mode 1)
+    (redisplay t)
+    (should (= (window-mode-line-height window) 4))
+
+    (setq-local truncate-lines t)
+    (rounded-ui--sync)
+    (redisplay t)
+    (should-not (window-parameter window 'mode-line-format))
+    (should (zerop (window-mode-line-height window)))
+
+    (setq-local truncate-lines nil)
+    (rounded-ui--sync)
+    (redisplay t)
+    (should (= (window-mode-line-height window) 4))
+
+    (let ((replacement (list "New mode line")))
+      (set-window-parameter window 'mode-line-format replacement)
+      (setq-local truncate-lines t)
+      (rounded-ui--sync)
+      (rounded-ui-mode -1)
+      (should (eq replacement (window-parameter window 'mode-line-format))))))
 
 (ert-deftest rounded-ui-fixed-popup-bottom ()
   "Keep the popup footer and window height stable while scrolling."

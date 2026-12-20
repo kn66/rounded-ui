@@ -21,6 +21,22 @@ Omit either dimension to skip that size check."
        (or (null columns) (>= (frame-width) columns))
        (or (null lines) (>= (frame-height) lines))))
 
+(defun rounded-ui-test--wait-for-layout (&optional ready)
+  "Wait until window edges settle, outline updates finish and READY succeeds.
+Optional READY is a function of no arguments that checks the displayed result."
+  (with-timeout (3 (ert-fail "Window layout did not settle"))
+    (let ((stable 0) edges)
+      (while (< stable 3)
+        (accept-process-output nil 0.02)
+        (redisplay t)
+        (let ((current (window-pixel-edges)))
+          (setq stable (if (and (equal edges current)
+                                (not rounded-ui--window-timer)
+                                (or (not ready) (funcall ready)))
+                           (1+ stable)
+                         0)
+                edges current))))))
+
 (defmacro rounded-ui-test--with-single-window (&rest body)
   "Run BODY with one window and `rounded-ui-window-mode' disabled.
 Restore the window layout before restoring the original mode setting."
@@ -109,7 +125,7 @@ Restore the window layout before restoring the original mode setting."
         (overlay-put owner 'help-echo "Existing overlay")
 
         (rounded-ui-window-mode 1)
-        (sit-for 0.2)
+        (rounded-ui-test--wait-for-layout)
 
         (should (equal (window-fringes) fringes))
         (should (equal (window-margins) '(2 . 8)))
@@ -140,7 +156,7 @@ Restore the window layout before restoring the original mode setting."
             (should (= (line-number-at-pos) (+ i 2))))
 
           (insert "edit")
-          (sit-for 0.2)
+          (rounded-ui-test--wait-for-layout)
           (should (eq frames (gethash window rounded-ui--window-strips-table)))
           (cl-loop for frame across frames for image in images
                    do (should
@@ -165,18 +181,18 @@ Restore the window layout before restoring the original mode setting."
               (unwind-protect
                   (progn
                     (rounded-ui-window-mode 1)
-                    (sit-for 0.1)
+                    (rounded-ui-test--wait-for-layout)
 
                     ;; Count from the first editable row, below the header.
                     (let ((first (cadr (window-line-height))))
                       (dolist (text '("first" "\n" "second"))
                         (insert text)
-                        (sit-for 0.1)
+                        (redisplay t)
                         (should (= (- (cadr (window-line-height)) first)
                                    (1- (line-number-at-pos))))))
 
                     (split-window-right)
-                    (sit-for 0.2))
+                    (rounded-ui-test--wait-for-layout))
                 (rounded-ui-window-mode -1))
 
               (dolist (window (window-list nil 'no-minibuf))
@@ -335,6 +351,31 @@ Restore the window layout before restoring the original mode setting."
            (zerop (hash-table-count rounded-ui--window-strips-table)))
           (should-not rounded-ui--window-timer))))))
 
+(ert-deftest rounded-ui-window-preserves-external-style-changes ()
+  "Keep external divider and face changes across updates and shutdown."
+  (skip-unless (rounded-ui-test--outline-display-p))
+  (rounded-ui-test--with-single-window
+    (let* ((frame (selected-frame))
+           (width (frame-parameter frame 'right-divider-width))
+           (color (face-attribute 'window-divider :foreground frame))
+           (frame-inhibit-implied-resize t))
+      (unwind-protect
+          (dolist (sync '(nil t))
+            (rounded-ui-window-mode 1)
+            (let ((new-width (if sync 2 1))
+                  (new-color (if sync "#456789" "#123456")))
+              (set-frame-parameter frame 'right-divider-width new-width)
+              (set-face-attribute 'window-divider frame :foreground new-color)
+              (when sync (rounded-ui--window-sync))
+              (rounded-ui-window-mode -1)
+              (should (= new-width
+                         (frame-parameter frame 'right-divider-width)))
+              (should (equal (face-attribute 'window-divider :foreground frame)
+                             new-color))))
+        (rounded-ui-window-mode -1)
+        (set-frame-parameter frame 'right-divider-width width)
+        (set-face-attribute 'window-divider frame :foreground color)))))
+
 ;;;; Reused popups
 
 (ert-deftest rounded-ui-reused-popup-crosses-window-divider ()
@@ -372,15 +413,12 @@ Restore the window layout before restoring the original mode setting."
                             (< y (+ top (frame-pixel-height popup)))
                             (< top (+ y (frame-pixel-height frame))))))
                    (wait-for-clipping (visible)
-                     ;; Pending input can interrupt `sit-for' before redisplay.
-                     (cl-loop repeat 100
-                              do (redisplay t)
-                              (sleep-for 0.01)
-                              for frames = (strips)
-                              for clipped = (not (seq-some #'crosses frames))
-                              until (and frames (eq visible clipped)))))
+                     (rounded-ui-test--wait-for-layout
+                      (lambda ()
+                        (when-let* ((frames (strips)))
+                          (eq visible (not (seq-some #'crosses frames))))))))
                 (rounded-ui-window-mode 1)
-                (sit-for 0.3)
+                (rounded-ui-test--wait-for-layout)
                 (set-frame-position popup 60
                                     (- (nth 3 (window-pixel-edges)) 40))
                 (should (seq-some #'crosses (strips)))

@@ -152,6 +152,7 @@ end-of-line glyph and register the dedicated buffer for cleanup."
                   buffer-undo-list t)
       (set-window-buffer window buffer))
     (set-window-fringes window 0 0 nil t)
+    (set-window-scroll-bars window nil nil nil nil t)
     (set-window-dedicated-p window t)
     frame))
 

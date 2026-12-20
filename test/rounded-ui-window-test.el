@@ -58,6 +58,20 @@ Restore the window layout before restoring the original mode setting."
 
 ;;; Window outlines and frame reuse
 
+(ert-deftest rounded-ui-window-outline-ignores-frame-scroll-bars ()
+  "Keep outline images unobstructed when frame scroll bars are enabled."
+  (skip-unless (rounded-ui-test--outline-display-p))
+  (rounded-ui-test--with-single-window
+    (rounded-ui-window-mode 1)
+    (let ((frames (gethash (selected-window) rounded-ui--window-strips-table)))
+      (should (= (length frames) 4))
+      (seq-doseq (frame frames)
+        (modify-frame-parameters frame '((vertical-scroll-bars . right)
+                                         (horizontal-scroll-bars . bottom)))
+        (let ((bars (window-scroll-bars (frame-root-window frame))))
+          (should (zerop (nth 1 bars)))
+          (should (zerop (nth 4 bars))))))))
+
 ;;;; Buffer content and editing
 
 (ert-deftest rounded-ui-window-outline-leaves-content-alone ()

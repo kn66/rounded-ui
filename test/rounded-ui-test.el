@@ -210,6 +210,24 @@
                            (get-text-property 2 'display (nth 3 rows)))))))
       (rounded-ui-mode -1))))
 
+(ert-deftest rounded-ui-preserves-replaced-completion-text ()
+  "Restore only the strings that the completion package has left untouched."
+  (with-temp-buffer
+    (let* ((overlay (make-overlay (point) (point)))
+           (state (make-rounded-ui--state))
+           (original (copy-sequence "prompt"))
+           (decorated (copy-sequence "candidate"))
+           (replacement (copy-sequence decorated)))
+      (overlay-put overlay 'before-string original)
+      (rounded-ui--edit state overlay 'before-string "border")
+      (rounded-ui--edit state overlay 'after-string decorated)
+      (should-not (rounded-ui--redraw-needed-p state nil))
+      (overlay-put overlay 'after-string replacement)
+      (should (rounded-ui--redraw-needed-p state nil))
+      (rounded-ui--clear state)
+      (should (eq (overlay-get overlay 'before-string) original))
+      (should (eq (overlay-get overlay 'after-string) replacement)))))
+
 ;;;; Icomplete and Fido
 
 (ert-deftest rounded-ui-restores-prospects-height ()

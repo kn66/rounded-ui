@@ -65,9 +65,8 @@ supply candidates in `before-string' at the end of the buffer."
 
 (defun rounded-ui--edit (state overlay property text)
   "Set PROPERTY on OVERLAY to TEXT and record the change in STATE."
-  (push (list overlay property (overlay-get overlay property) text)
-        (rounded-ui--state-edits state))
-  (overlay-put overlay property text))
+  (let ((original (cl-shiftf (overlay-get overlay property) text)))
+    (push (list overlay property original text) (rounded-ui--state-edits state))))
 
 ;;;; Candidate layout
 
@@ -135,13 +134,11 @@ overflows its allotted height, trim candidates around the selection."
 (defun rounded-ui--clear (state)
   "Remove overlays owned by STATE and undo its completion list edits.
 Preserve properties that the completion package has since replaced."
-  (pcase-dolist (`(,overlay ,property ,original ,decorated)
-                 (rounded-ui--state-edits state))
-    (when (eq (overlay-get overlay property) decorated)
-      (overlay-put overlay property original)))
-  (setf (rounded-ui--state-edits state) nil)
-  (mapc #'delete-overlay (rounded-ui--state-overlays state))
-  (setf (rounded-ui--state-overlays state) nil))
+  (cl-loop for (overlay property original decorated)
+           in (cl-shiftf (rounded-ui--state-edits state) nil)
+           when (eq (overlay-get overlay property) decorated)
+           do (overlay-put overlay property original))
+  (mapc #'delete-overlay (cl-shiftf (rounded-ui--state-overlays state) nil)))
 
 (defun rounded-ui--restore-frame (frame state)
   "Restore colors, height and position still owned by STATE on FRAME."
@@ -492,9 +489,9 @@ of at least one column.  Return non-nil if the requested margins fit."
 (defun rounded-ui--redraw-needed-p (state key)
   "Return non-nil if KEY changed or a package replaced an edit in STATE."
   (or (not (equal key (rounded-ui--state-key state)))
-      (cl-some (pcase-lambda (`(,overlay ,property ,_ ,value))
-                 (not (eq (overlay-get overlay property) value)))
-               (rounded-ui--state-edits state))))
+      (cl-loop for (overlay property _ decorated) in
+               (rounded-ui--state-edits state)
+               thereis (not (eq (overlay-get overlay property) decorated)))))
 
 (defun rounded-ui--fixed-footer-p (frame state)
   "Return non-nil if popup FRAME should pin its bottom edge.

@@ -496,17 +496,18 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
                 return parent)))
 
 (defun rounded-ui--schedule-prewarm (&optional continuing)
-  "Schedule the next strip allocation if a parent needs spare strips.
+  "Keep one timer while a parent needs spare strips, otherwise cancel it.
 Wait for idle time unless CONTINUING an existing prewarm cycle."
-  (when (and (not rounded-ui--prewarm-timer) (rounded-ui--prewarm-parent))
-    ;; A frame event can reset Emacs's idle clock.  Recheck idleness
-    ;; after each interval instead of accumulating absolute idle times.
-    (setq rounded-ui--prewarm-timer
-          (if continuing
-              (run-at-time (max 0.01 rounded-ui-window-prewarm-interval)
-                           nil #'rounded-ui--prewarm-one)
-            (run-with-idle-timer (max 0 rounded-ui-window-prewarm-delay)
-                                 nil #'rounded-ui--prewarm-one)))))
+  (if (rounded-ui--prewarm-parent)
+      (with-memoization rounded-ui--prewarm-timer
+        ;; Frame events can reset the idle clock.  Recheck it at each interval.
+        (if continuing
+            (run-at-time (max 0.01 rounded-ui-window-prewarm-interval)
+                         nil #'rounded-ui--prewarm-one)
+          (run-with-idle-timer (max 0 rounded-ui-window-prewarm-delay)
+                               nil #'rounded-ui--prewarm-one)))
+    (when rounded-ui--prewarm-timer
+      (cancel-timer (cl-shiftf rounded-ui--prewarm-timer nil)))))
 
 (defun rounded-ui--prewarm-one ()
   "Allocate at most one spare strip while idle.
@@ -536,9 +537,6 @@ Reschedule as needed until all eligible parents have enough strips."
       (mapc #'rounded-ui--delete-strip (cdr pool))
       (setq rounded-ui--strip-pools (delq pool rounded-ui--strip-pools))))
 
-  (when (and rounded-ui--prewarm-timer (not (rounded-ui--prewarm-parent)))
-    (cancel-timer rounded-ui--prewarm-timer)
-    (setq rounded-ui--prewarm-timer nil))
   (rounded-ui--schedule-prewarm))
 
 (defun rounded-ui--tab-reserve (frame count)
@@ -626,8 +624,7 @@ Assign vectors to new windows before releasing any surplus strips."
 Reuse strips from closed windows on the same parent frame.
 When the mode is disabled, discard all active and pooled strips."
   (when rounded-ui--window-timer
-    (cancel-timer rounded-ui--window-timer)
-    (setq rounded-ui--window-timer nil))
+    (cancel-timer (cl-shiftf rounded-ui--window-timer nil)))
 
   (setq rounded-ui--popup-bounds
         (and rounded-ui-window-mode (rounded-ui--visible-popups)))

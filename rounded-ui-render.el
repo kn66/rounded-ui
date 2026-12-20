@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'color)
 (require 'svg)
 
 (defgroup rounded-ui nil "Round windows, popups and tabs." :group 'frames)
@@ -49,6 +50,10 @@ Exclude outline strips, minibuffers and frames with split windows."
   "Return non-nil if FRAME can display SVG images.
 FRAME defaults to the selected frame."
   (and (display-images-p frame) (image-type-available-p 'svg)))
+
+(cl-defun rounded-ui--rgb-hex ((red green blue))
+  "Convert normalized RED, GREEN and BLUE components to a six-digit SVG color."
+  (color-rgb-to-hex red green blue 2))
 
 (defun rounded-ui--svg-color (color frame)
   "Resolve COLOR on FRAME to a six-digit SVG color.
@@ -93,6 +98,10 @@ compensate for a divider above the minibuffer."
        (or (eq part 'bottom)
            (and (eq part 'top) (zerop (rounded-ui--geometry-trim geometry))))))
 
+(defun rounded-ui--svg-view (x y width height)
+  "Create a WIDTH by HEIGHT pixel SVG with its view starting at X, Y."
+  (svg-create width height :viewBox (format "%d %d %d %d" x y width height)))
+
 (defun rounded-ui--tile (geometry part x width)
   "Render WIDTH pixels starting at X in PART of the border in GEOMETRY.
 The SVG has three rows.  The footer spans the full window width."
@@ -107,8 +116,7 @@ The SVG has three rows.  The footer spans the full window width."
                (offset (if (eq part 'top) (- inset trim) inset))
                (mask (rounded-ui--masked-edge-p geometry part))
                (corner (min radius (- height offset 1)))
-               (view (format "%d %d %d %d" x y width height))
-               (svg (svg-create width height :viewBox view)))
+               (svg (rounded-ui--svg-view x y width height)))
     (unless mask
       (svg-rectangle svg x y width height :fill outer-background))
     (svg-rectangle svg 0.5 (+ offset 0.5) (1- outline-width)
@@ -142,38 +150,32 @@ The SVG has three rows.  The footer spans the full window width."
 (define-fringe-bitmap 'rounded-ui-top [#xffff] 1 16 'top)
 (define-fringe-bitmap 'rounded-ui-bottom [#xffff] 1 16 'bottom)
 
-(defun rounded-ui--side (area color)
-  "Return a strip of COLOR that fills the row height in margin AREA."
-  ;; Emacs extends a glyph's background to the row edges, even for tall faces.
-  (rounded-ui--margin area
-                      (propertize " " 'face
-                                  (list :height 1 :background color))))
-
 (defun rounded-ui--sides (padding color shift)
   "Return one-pixel borders of COLOR in margins of PADDING pixels each.
 SHIFT adds space before the left border, in pixels."
-  ;; An extending face (e.g. org-block-end-line) can spread the last
-  ;; glyph's background across the remaining margin.  Fill it explicitly.
+  ;; Fill the remaining margin so an extending face cannot bleed into it.
   (cl-flet ((space (area width)
               (when (> width 0)
                 (rounded-ui--margin area
                                     `(space :width (,width) :height (1))))))
-    ;; Keep the first two display specs in left/right order like the caps.
-    (concat (if (> shift 0)
-                (space 'left-margin shift)
-              (rounded-ui--side 'left-margin color))
-            (space 'right-margin (1- padding))
-            (when (> shift 0) (rounded-ui--side 'left-margin color))
-            (space 'left-margin (1- padding))
-            (rounded-ui--side 'right-margin color))))
+    ;; Emacs extends a glyph's background to the full row height.
+    (let* ((stroke (propertize " " 'face (list :height 1 :background color)))
+           (left (rounded-ui--margin 'left-margin stroke))
+           (offset (space 'left-margin shift))
+           (gap (1- padding)))
+      ;; Keep the first two display specs in left/right order like the caps.
+      (concat (or offset left)
+              (space 'right-margin gap)
+              (when offset left)
+              (space 'left-margin gap)
+              (rounded-ui--margin 'right-margin stroke)))))
 
 (defun rounded-ui--popup-fringes (part)
   "Extend the top or bottom edge given by PART across both popup fringes."
   (let ((bitmap (if (eq part 'top) 'rounded-ui-top 'rounded-ui-bottom)))
-    (concat (propertize " " 'display
-                        (list 'left-fringe bitmap 'rounded-ui-border))
-            (propertize " " 'display
-                        (list 'right-fringe bitmap 'rounded-ui-border)))))
+    (mapconcat (lambda (area)
+                 (propertize " " 'display (list area bitmap 'rounded-ui-border)))
+               '(left-fringe right-fringe))))
 
 ;;;; Row assembly
 

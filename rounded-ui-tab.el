@@ -26,7 +26,7 @@
                      (face-foreground 'tab-bar-tab nil 'default))
                     bar 0.18)
                  background)))
-    (apply #'color-rgb-to-hex (append fill '(2)))))
+    (rounded-ui--rgb-hex fill)))
 
 (defun rounded-ui--tab-cap (height radius fill right)
   "Return a display string for one rounded tab end in color FILL.

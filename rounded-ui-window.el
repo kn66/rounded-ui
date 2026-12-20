@@ -51,12 +51,10 @@ inactive face has no foreground, blend the default face colors."
                    'rounded-ui-window-border-inactive frame t))))
     (if color
         (rounded-ui--svg-color color frame)
-      (apply #'color-rgb-to-hex
-             (append (color-blend
-                      (color-name-to-rgb (face-foreground 'default frame) frame)
-                      (color-name-to-rgb (face-background 'default frame) frame)
-                      0.25)
-                     '(2))))))
+      (rounded-ui--rgb-hex
+       (color-blend (color-name-to-rgb (face-foreground 'default frame) frame)
+                    (color-name-to-rgb (face-background 'default frame) frame)
+                    0.25)))))
 
 (defcustom rounded-ui-window-gap 6
   "Minimum gap in pixels between outlines, at least three."
@@ -271,10 +269,8 @@ view relative to that outline.  BACKGROUND supplies the mask color."
   "Return an SVG showing VIEW of a WIDTH by HEIGHT pixel outline.
 VIEW is (X Y WIDTH HEIGHT) in pixels relative to the outline's origin.
 RADIUS is the outer corner radius in pixels.  COLOR is the stroke color."
-  (pcase-let* ((`(,x ,y ,view-width ,view-height) view)
-               (bounds (format "%d %d %d %d" x y view-width view-height))
-               (svg (svg-create view-width view-height :viewBox bounds))
-               (stroke-radius (max 0 (- radius 0.5))))
+  (let ((svg (apply #'rounded-ui--svg-view view))
+        (stroke-radius (max 0 (- radius 0.5))))
     (svg-rectangle svg 0.5 0.5 (1- width) (1- height)
                    :rx stroke-radius :ry stroke-radius
                    :fill "none" :stroke color :stroke-width 1)

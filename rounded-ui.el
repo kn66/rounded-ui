@@ -218,14 +218,14 @@ in STATE, also check wrapped text against HEIGHT in pixels."
   "Grow the popup containing WINDOW if its text fills the available height.
 Reserve EDGE-HEIGHT pixels per edge when the parent has room.
 LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
-  (let* ((frame (window-frame window))
-         (parent (frame-parent frame))
-         (size (rounded-ui--size frame))
-         (pos (frame-position frame))
-         (height (cdr size))
-         (key (rounded-ui--state-key state))
-         (rows (/ height line-height))
-         (extra (* 2 edge-height)))
+  (pcase-let* ((frame (window-frame window))
+               (parent (frame-parent frame))
+               (size (rounded-ui--size frame))
+               (pos (frame-position frame))
+               (height (cdr size))
+               (key (rounded-ui--state-key state))
+               (`(,rows ,remainder) (cl-floor height line-height))
+               (extra (* 2 edge-height)))
     (unless (equal pos (rounded-ui--state-placed state))
       (setf (rounded-ui--state-origin state) pos))
 
@@ -238,7 +238,7 @@ LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
 
       (setf (rounded-ui--state-expanded state) nil)
       (when (and rounded-ui-grow-child-frames (> rows 0)
-                 (zerop (% height line-height))
+                 (zerop remainder)
                  (rounded-ui--popup-full-p window state rows height)
                  (<= (+ (frame-pixel-height frame) extra)
                      (frame-pixel-height parent)))
@@ -441,10 +441,9 @@ The final body and window widths depend on the margins and popup size."
                       (min rounded-ui--max-popup-edge-height char-width
                            (1+ (/ line-height 4)))
                     line-height)
-     :inset (if popup 0
-              (min (1- line-height)
-                   (or rounded-ui-inset
-                       (- line-height 1 (round (* 0.35 line-height))))))
+     :inset (cond (popup 0)
+                  (rounded-ui-inset (min (1- line-height) rounded-ui-inset))
+                  (t (- line-height 1 (rounded-ui--auto-radius line-height))))
      :color (rounded-ui--svg-color
              (face-foreground 'rounded-ui-border frame t) frame)
      :background background
@@ -453,19 +452,22 @@ The final body and window widths depend on the margins and popup size."
                             (face-background 'default parent t) parent)
                          background))))
 
-(defun rounded-ui--apply-layout (window state geometry margins)
+(defun rounded-ui--apply-layout (window state geometry default-margins)
   "Apply GEOMETRY to WINDOW and record the resulting layout in STATE.
-MARGINS gives the requested column counts.  Keep existing popup margins
-of at least one column.  Return non-nil if the requested margins fit."
-  (pcase-let (((cl-struct rounded-ui--geometry
-                          popup edge-height line-height radius shift
-                          background outer-background)
-               geometry)
-              (frame (window-frame window)))
+Use DEFAULT-MARGINS for the minibuffer.  For popups, keep existing
+margins and add one column on any side without a margin.
+Return non-nil if the requested margins fit."
+  (pcase-let* (((cl-struct rounded-ui--geometry
+                           popup edge-height line-height radius shift
+                           background outer-background)
+                geometry)
+               (frame (window-frame window))
+               (margins
+                (if popup
+                    (let ((original (rounded-ui--state-margins state)))
+                      (cons (or (car original) 1) (or (cdr original) 1)))
+                  default-margins)))
     (when popup
-      (let ((original (rounded-ui--state-margins state)))
-        (setq margins (cons (max 1 (or (car original) 0))
-                            (max 1 (or (cdr original) 0)))))
       (rounded-ui--fit window state edge-height line-height))
 
     (when (frame-parent frame)

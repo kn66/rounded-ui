@@ -493,6 +493,17 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
                  (posn-at-x-y
                   (1- (window-pixel-width window)) y window t)))))))
 
+(ert-deftest rounded-ui-preserves-popup-margins ()
+  "Add a column only on the side without a margin and restore it on disable."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 4)
+    (set-window-buffer window (current-buffer))
+    (set-window-margins window 3 0)
+    (rounded-ui-mode 1)
+    (should (equal (window-margins window) '(3 . 1)))
+    (rounded-ui-mode -1)
+    (should (equal (window-margins window) '(3 . nil)))))
+
 (ert-deftest rounded-ui-preserves-popup-fringes ()
   "Preserve popup width, fringe widths and the existing fringe marker."
   (skip-unless (rounded-ui-test--svg-display-p))

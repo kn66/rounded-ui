@@ -365,7 +365,7 @@ SIDE and PADDING-Y bound the corners outside the window contents."
   (let ((x (1- side))
         (y (1- padding-y)))
     (min rounded-ui-window-radius (/ width 2) (/ height 2)
-         (+ 1 x y (floor (sqrt (* 2 x y)))))))
+         (+ 1 x y (cl-isqrt (* 2 x y))))))
 
 (defun rounded-ui--outline-window (window gap popups)
   "Draw the outline of WINDOW using GAP as the background color.

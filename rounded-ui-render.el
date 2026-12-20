@@ -74,9 +74,13 @@ compensate for a divider above the minibuffer."
 
 ;;;; Dimensions
 
+(defun rounded-ui--auto-radius (height)
+  "Return the default corner radius for a tab or minibuffer of line HEIGHT."
+  (round (* 0.35 height)))
+
 (defun rounded-ui--radius (height)
   "Return the minibuffer corner radius for line HEIGHT, both in pixels."
-  (min (1- height) (or rounded-ui-radius (round (* 0.35 height)))))
+  (min (1- height) (or rounded-ui-radius (rounded-ui--auto-radius height))))
 
 (defun rounded-ui--padding (height radius)
   "Return horizontal padding for line HEIGHT and corner RADIUS in pixels."

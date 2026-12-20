@@ -38,14 +38,10 @@ non-nil, or the left end otherwise."
     (propertize " " 'face 'tab-bar
                 'display (svg-image svg :ascent 'center :scale 1))))
 
-(defun rounded-ui--tab-radius ()
-  "Return the tab corner radius in pixels for the selected frame."
-  (round (* 0.35 (frame-char-height))))
-
 (defun rounded-ui--size-tabs (resize items)
   "Reserve both rounded ends when RESIZE distributes space among ITEMS."
   (if (and (rounded-ui--svg-supported-p) (assq 'current-tab items))
-      (let* ((width (* 2 (rounded-ui--tab-radius)))
+      (let* ((width (* 2 (rounded-ui--auto-radius (frame-char-height))))
              (space (propertize " " 'display `(space :width (,width)))))
         (cdr (funcall resize (cons (list 'rounded-ui 'menu-item space) items))))
     (funcall resize items)))
@@ -55,7 +51,7 @@ non-nil, or the left end otherwise."
   (pcase (and (rounded-ui--svg-supported-p) (assq 'current-tab keymap))
     ((and item `(current-tab menu-item ,(and (pred stringp) name) . ,rest))
      (let* ((height (frame-char-height))
-            (radius (rounded-ui--tab-radius))
+            (radius (rounded-ui--auto-radius height))
             (fill (rounded-ui--tab-fill))
             (label (copy-sequence name)))
        (add-face-text-property 0 (length label)

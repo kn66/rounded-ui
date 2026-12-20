@@ -171,6 +171,12 @@ end-of-line glyph and register the dedicated buffer for cleanup."
   (and (frame-live-p frame)
        (buffer-live-p (gethash frame rounded-ui--strip-buffers))))
 
+(defun rounded-ui--discard-stale-strip (frame)
+  "Return non-nil for an unusable FRAME after releasing its resources."
+  (unless (rounded-ui--usable-strip-p frame)
+    (rounded-ui--delete-strip frame)
+    t))
+
 (cl-defun rounded-ui--release-strip
     (frame &optional (limit rounded-ui-window-prewarm-count))
   "Hide FRAME for reuse if its parent's pool holds fewer than LIMIT strips.
@@ -188,16 +194,16 @@ Delete the strip if it cannot be reused or window mode is off."
   "Remove and return a reusable strip from the pool of PARENT.
 Prefer a strip whose cached image matches KEY.  Return nil if no
 usable strip remains."
-  (let ((pool (assq parent rounded-ui--strip-pools)))
-    (or (cl-loop for frame in (cdr pool)
+  (when-let* ((pool (assq parent rounded-ui--strip-pools))
+              (frames (cdr pool)))
+    (or (cl-loop for frame in frames
                  when (and (rounded-ui--usable-strip-p frame)
                            (equal key (frame-parameter frame 'rounded-ui-image)))
-                 do (setcdr pool (delq frame (cdr pool)))
+                 do (setcdr pool (delq frame frames))
                  and return frame)
-        (cl-loop while (cdr pool)
-                 for frame = (pop (cdr pool))
-                 if (rounded-ui--usable-strip-p frame) return frame
-                 else do (rounded-ui--delete-strip frame)))))
+        (let ((usable (seq-drop-while #'rounded-ui--discard-stale-strip frames)))
+          (setcdr pool (cdr usable))
+          (car usable)))))
 
 ;;;; Rendering and placement
 
@@ -227,11 +233,12 @@ view relative to that outline.  BACKGROUND supplies the mask color."
   (pcase-let* ((`(,dx ,dy ,width ,height) (car key))
                (x (+ origin-x dx))
                (y (+ origin-y dy))
+               (position (cons x y))
+               (pixel-width (+ width rounded-ui--strip-tail))
                (window-min-width 1)
                (window-min-height 1)
                (frame-resize-pixelwise t))
-    (unless (rounded-ui--usable-strip-p frame)
-      (rounded-ui--delete-strip frame)
+    (when (rounded-ui--discard-stale-strip frame)
       (setq frame (or (rounded-ui--take-strip parent key)
                       (rounded-ui--make-strip parent x y
                                               width height background))))
@@ -243,12 +250,12 @@ view relative to that outline.  BACKGROUND supplies the mask color."
 
     (rounded-ui--update-strip-image frame parent background key)
 
-    (unless (and (= (frame-pixel-width frame) (+ width rounded-ui--strip-tail))
+    (unless (and (= (frame-pixel-width frame) pixel-width)
                  (= (frame-pixel-height frame) height))
-      (set-frame-size frame (+ width rounded-ui--strip-tail) height t))
-    (unless (equal (cons x y) (frame-parameter frame 'rounded-ui-position))
+      (set-frame-size frame pixel-width height t))
+    (unless (equal position (frame-parameter frame 'rounded-ui-position))
       (set-frame-position frame x y)
-      (set-frame-parameter frame 'rounded-ui-position (cons x y)))
+      (set-frame-parameter frame 'rounded-ui-position position))
     (unless (eq t (frame-visible-p frame)) (make-frame-visible frame))
     frame))
 
@@ -530,10 +537,7 @@ Reschedule as needed until all eligible parents have enough strips."
   "Remove unusable strips and update the prewarm timer."
   (dolist (pool rounded-ui--strip-pools)
     (if (and rounded-ui-window-mode (frame-live-p (car pool)))
-        (dolist (frame (cdr pool))
-          (unless (rounded-ui--usable-strip-p frame)
-            (rounded-ui--delete-strip frame)
-            (setcdr pool (delq frame (cdr pool)))))
+        (setcdr pool (cl-delete-if #'rounded-ui--discard-stale-strip (cdr pool)))
       (mapc #'rounded-ui--delete-strip (cdr pool))
       (setq rounded-ui--strip-pools (delq pool rounded-ui--strip-pools))))
 

@@ -234,8 +234,16 @@ Restore the window layout before restoring the original mode setting."
           (should (= (length (alist-get parent rounded-ui--strip-pools)) 6))
           (should-not (seq-some #'frame-visible-p spares)))
 
-        (delete-frame (car spares) t)
-        (rounded-ui--window-sync)
+        (let* ((pool (alist-get parent rounded-ui--strip-pools))
+               (removed (list (car pool) (nth 3 pool)))
+               (kept (seq-difference pool removed))
+               (buffers (cl-loop for frame in removed
+                                 collect (window-buffer (frame-root-window frame)))))
+          (dolist (frame removed) (delete-frame frame t))
+          (rounded-ui--window-sync)
+          (should (equal (alist-get parent rounded-ui--strip-pools) kept))
+          (should (seq-every-p #'frame-live-p kept))
+          (should-not (seq-some #'buffer-live-p buffers)))
         (should rounded-ui--prewarm-timer)
 
         (rounded-ui-window-mode -1)

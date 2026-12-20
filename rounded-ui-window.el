@@ -310,10 +310,11 @@ hide them for reuse by WINDOW when pooling is disabled."
 (defconst rounded-ui--min-strip-height 4
   "Minimum height in pixels of a vertical strip after clipping.")
 
-(defun rounded-ui--visible-strips (view horizontal popups)
-  "Return the visible pieces of VIEW after clipping it around POPUPS.
-VIEW is (X Y WIDTH HEIGHT).  Each popup is (LEFT TOP RIGHT BOTTOM).
-Both use pixels relative to the outline's top left corner.
+(defun rounded-ui--edge-fragments (view horizontal popups)
+  "Return the visible parts of VIEW as (SPAN . RECTANGLE) pairs.
+SPAN is the length along the edge, used to rank fragments.
+VIEW and each RECTANGLE are (X Y WIDTH HEIGHT) in pixels.
+Each popup is (LEFT TOP RIGHT BOTTOM) relative to the same origin.
 Allow for the child frame extending past the SVG's right edge.
 Order pieces left to right if HORIZONTAL, otherwise top to bottom."
   (pcase-let* ((`(,x ,y ,width ,height) view)
@@ -329,33 +330,30 @@ Order pieces left to right if HORIZONTAL, otherwise top to bottom."
                                    (< y bottom) (< top (+ y height)))
                          collect (if horizontal (cons cut-left (1- right))
                                    (cons top (1- bottom))))))
-    (cl-loop for piece in (range-difference edge (sort cuts :key #'car))
+    (cl-loop for piece in (range-difference edge
+                                            (sort cuts :key #'car :in-place t))
              for offset = (if (consp piece) (car piece) piece)
              for span = (if (consp piece) (range-length piece) 1)
              when (>= span minimum)
-             collect (if horizontal (list offset y span height)
-                       (list x offset width span)))))
+             collect (cons span (if horizontal (list offset y span height)
+                                  (list x offset width span))))))
 
 (defun rounded-ui--clip-edges (edges cuts)
   "Clip EDGES around popup bounds CUTS and limit the strip count.
 EDGES lists the top, bottom, left and right views in that order.
 Keep the first piece of each edge ahead of extra fragments so the
 other edges can reuse their frames and cached images."
-  (cl-loop for edge in edges for i from 0
-           for horizontal = (< i 2)
-           for views = (rounded-ui--visible-strips edge horizontal cuts)
-           for pieces = (cl-loop for view in views
-                                 for (_ _ width height) = view
-                                 collect (cons (if horizontal width height)
-                                               view))
-           when pieces collect (car pieces) into primary
-           and nconc (cdr pieces) into extra
-           finally
-           (let ((all (nconc primary extra)))
-             (when (length> all rounded-ui--max-outline-strips)
-               (setq all (ntake rounded-ui--max-outline-strips
-                                (sort all :key #'car :lessp #'>))))
-             (cl-return (mapcar #'cdr all)))))
+  (let ((ordered
+         (cl-loop for edge in edges
+                  for i from 0
+                  for pieces = (rounded-ui--edge-fragments edge (< i 2) cuts)
+                  when pieces collect (car pieces) into primary
+                  and nconc (cdr pieces) into extra
+                  finally return (nconc primary extra))))
+    (when (length> ordered rounded-ui--max-outline-strips)
+      (setq ordered (ntake rounded-ui--max-outline-strips
+                           (sort ordered :key #'car :lessp #'> :in-place t))))
+    (mapcar #'cdr ordered)))
 
 (defun rounded-ui--outline-radius (width height side padding-y)
   "Limit the corner radius of a WIDTH by HEIGHT outline in pixels.

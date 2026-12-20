@@ -37,22 +37,23 @@ Restore the window layout before restoring the original mode setting."
 ;;; Outline clipping
 
 (ert-deftest rounded-ui-window-clips-around-overlapping-popups ()
-  "Keep only the parts of each outline strip visible outside popups."
-  (should (equal (rounded-ui--visible-strips
-                  '(0 0 100 10) t '((40 0 70 20) (30 0 45 20) (10 10 20 30)))
-                 '((0 0 27 10) (70 0 30 10))))
-  (should (equal (rounded-ui--visible-strips '(0 0 8 80) nil '((2 30 12 60)))
-                 '((0 0 8 30) (0 60 8 20))))
-  (should-not (rounded-ui--visible-strips '(0 0 80 10) t '((-1 -1 100 20)))))
+  "Keep the first visible piece of each edge ahead of extra fragments."
+  (let ((edges '((0 0 100 10) (0 90 100 10) (0 10 8 80) (92 10 8 80)))
+        (cuts '((40 0 70 20) (30 0 45 20) (15 10 20 30) (2 40 12 70))))
+    (should (equal (rounded-ui--clip-edges edges cuts)
+                   '((0 0 27 10) (0 90 100 10) (0 10 8 30) (92 10 8 80)
+                     (70 0 30 10) (0 70 8 20))))
+    (should-not (rounded-ui--clip-edges edges '((-1 -1 101 101))))))
 
 (ert-deftest rounded-ui-window-clip-boundaries ()
   "Keep single horizontal pixels and vertical pieces at least four pixels high."
-  (should (equal (rounded-ui--visible-strips
-                  '(0 0 20 8) t '((4 0 8 8) (12 0 19 8)))
-                 '((0 0 1 8) (8 0 1 8) (19 0 1 8))))
-  (should (equal (rounded-ui--visible-strips
-                  '(0 8 7 20) nil '((0 11 7 16) (0 20 7 24)))
-                 '((0 16 7 4) (0 24 7 4)))))
+  (let ((edges '((0 0 20 8) (0 28 20 8) (0 8 7 20) (13 8 7 20))))
+    (should (equal (rounded-ui--clip-edges edges '((4 0 8 8) (12 0 19 8)))
+                   '((0 0 1 8) (0 28 20 8) (0 8 7 20) (13 8 7 20)
+                     (8 0 1 8) (19 0 1 8))))
+    (should (equal (rounded-ui--clip-edges edges '((0 11 7 16) (0 20 7 24)))
+                   '((0 0 20 8) (0 28 20 8) (0 16 7 4) (13 8 7 20)
+                     (0 24 7 4))))))
 
 (ert-deftest rounded-ui-window-keeps-longest-outline-fragments ()
   "Drop the shortest fragment even when the outline is thicker than it."
@@ -60,10 +61,9 @@ Restore the window layout before restoring the original mode setting."
                   (0 12 7 100) (93 12 7 100)))
          (cuts '((4 0 6 12) (14 0 16 12) (29 0 30 12)))
          (views (rounded-ui--clip-edges edges cuts)))
-    (should (= (length views) 6))
-    (should-not (member '(0 0 1 12) views))
-    (should (member '(6 0 5 12) views))
-    (should (member '(16 0 10 12) views))))
+    (should (equal views
+                   '((0 112 100 12) (0 12 7 100) (93 12 7 100)
+                     (30 0 70 12) (16 0 10 12) (6 0 5 12))))))
 
 ;;; Window outlines and frame reuse
 

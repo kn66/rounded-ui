@@ -27,12 +27,12 @@ buffer positions."
 
 (cl-defstruct rounded-ui--state
   "Saved settings and cached border rows for one decorated window.
-Key tracks changes that require new overlays.  Row-key tracks the
-geometry and footer choice that determine the reusable row strings.
+Key tracks changes that require new overlays.  Row-cache holds the
+last border strings and their key as ((FIXED . GEOMETRY) . ROWS).
 Margins and fringes hold the original values.  Applied and outside
 hold the last values installed by this mode."
   buffer margins applied fringes outside
-  overlays key row-key rows
+  overlays key row-cache
   original-height expanded
   faces matte origin placed
   edits locals footer)
@@ -260,43 +260,43 @@ LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
   "Position the popup for WINDOW after adding border height.
 Account for other popups in TARGETS stacked at the same horizontal
 position in the same parent frame.  Keep the popup within the parent."
-  (let* ((frame (window-frame window))
-         (parent (frame-parent frame))
-         (state (gethash window rounded-ui--windows))
-         (origin (and state (rounded-ui--state-origin state))))
-    (when (and parent origin rounded-ui-grow-child-frames)
-      (let* ((input-window (frame-selected-window parent))
-             (pos (posn-at-point (window-point input-window) input-window))
-             ;; Before redisplay, only the window's text origin may be known.
-             (line (+ (cadr (window-inside-pixel-edges input-window))
-                      (if pos (cdr (posn-x-y pos)) 0)))
-             (x (car origin))
-             (y (cdr origin))
-             (height (frame-pixel-height frame))
-             (extra (rounded-ui--extra-height window state))
-             (bottom (- (+ y height) extra))
-             (max-top (- (frame-pixel-height parent) height))
-             (up (or (<= bottom line) (> y max-top)))
-             (top (if up (- y extra) y)))
+  (when-let* (rounded-ui-grow-child-frames
+              (frame (window-frame window))
+              (parent (frame-parent frame))
+              (state (gethash window rounded-ui--windows))
+              (origin (rounded-ui--state-origin state)))
+    (let* ((input-window (frame-selected-window parent))
+           (pos (posn-at-point (window-point input-window) input-window))
+           ;; Before redisplay, only the window's text origin may be known.
+           (line (+ (cadr (window-inside-pixel-edges input-window))
+                    (if pos (cdr (posn-x-y pos)) 0)))
+           (x (car origin))
+           (y (cdr origin))
+           (height (frame-pixel-height frame))
+           (extra (rounded-ui--extra-height window state))
+           (bottom (- (+ y height) extra))
+           (max-top (- (frame-pixel-height parent) height))
+           (up (or (<= bottom line) (> y max-top)))
+           (top (if up (- y extra) y)))
 
-        (dolist (other targets)
-          (when-let* (((not (eq other window)))
-                      (other-frame (window-frame other))
-                      ((eq parent (frame-parent other-frame)))
-                      (peer (gethash other rounded-ui--windows))
-                      (start (rounded-ui--state-origin peer))
-                      ((= x (car start))))
-            (let* ((peer-extra (rounded-ui--extra-height other peer))
-                   (distance (if up (- (cdr start) bottom)
-                               (- (+ y peer-extra) (cdr start)
-                                  (frame-pixel-height other-frame)))))
-              (when (<= -2 distance (1- peer-extra))
-                (cl-incf top (if up (- peer-extra) peer-extra))))))
+      (dolist (other targets)
+        (when-let* (((not (eq other window)))
+                    (other-frame (window-frame other))
+                    ((eq parent (frame-parent other-frame)))
+                    (peer (gethash other rounded-ui--windows))
+                    (start (rounded-ui--state-origin peer))
+                    ((= x (car start))))
+          (let* ((peer-extra (rounded-ui--extra-height other peer))
+                 (distance (if up (- (cdr start) bottom)
+                             (- (+ y peer-extra) (cdr start)
+                                (frame-pixel-height other-frame)))))
+            (when (<= -2 distance (1- peer-extra))
+              (cl-incf top (if up (- peer-extra) peer-extra))))))
 
-        (setq top (max 0 (min top max-top)))
-        (unless (= (cdr (frame-position frame)) top)
-          (set-frame-position frame x top))
-        (setf (rounded-ui--state-placed state) (cons x top))))))
+      (setq top (max 0 (min top max-top)))
+      (unless (= (cdr (frame-position frame)) top)
+        (set-frame-position frame x top))
+      (setf (rounded-ui--state-placed state) (cons x top)))))
 
 ;;;; Popup footer
 
@@ -324,20 +324,21 @@ Save the original and replacement mode line parameters in STATE."
   "Return the top, side and bottom strings for WINDOW as a list.
 Reuse the rows in STATE while GEOMETRY and FIXED are unchanged.
 When FIXED is non-nil, try to pin the bottom edge to the mode line."
-  (let ((key (cons fixed geometry)))
-    (unless (equal key (rounded-ui--state-row-key state))
+  (let ((key (cons fixed geometry))
+        (cache (rounded-ui--state-row-cache state)))
+    (if (equal key (car cache))
+        (cdr cache)
       (let* ((top (rounded-ui--row geometry 'top))
              (side (rounded-ui--row geometry 'side))
              (bottom (rounded-ui--row geometry 'bottom))
              (height (rounded-ui--row-height geometry 'top))
              (break (propertize "\n" 'line-height (list height)
-                                'face '(:height 1))))
+                                'face '(:height 1)))
+             (rows (list (concat top break side) side bottom)))
         (when fixed
           (rounded-ui--footer window state geometry))
-        (setf (rounded-ui--state-row-key state) key
-              (rounded-ui--state-rows state)
-              (list (concat top break side) side bottom))))
-    (rounded-ui--state-rows state)))
+        (setf (rounded-ui--state-row-cache state) (cons key rows))
+        rows))))
 
 (defun rounded-ui--draw-sides (window state side)
   "Add SIDE after the first line in WINDOW and advance to the bottom edge.
@@ -571,21 +572,20 @@ target list.  Ignore hook arguments."
 (defun rounded-ui--pre-redisplay (window)
   "Sync a popup rewritten after the last command, before Emacs paints WINDOW."
   (when (eq window (rounded-ui--popup-window (window-frame window)))
-    (let* ((state (gethash window rounded-ui--windows))
-           (key (and state (rounded-ui--state-key state))))
-      (unless (and key
-                   (eq (current-buffer) (rounded-ui--state-buffer state))
+    (unless (and-let* ((state (gethash window rounded-ui--windows))
+                       (key (rounded-ui--state-key state)))
+              (and (eq (current-buffer) (rounded-ui--state-buffer state))
                    (equal (window-start window)
                           (rounded-ui--redraw-key-start key))
                    (eql (buffer-chars-modified-tick)
-                        (rounded-ui--redraw-key-tick key)))
-        (rounded-ui--sync)))))
+                        (rounded-ui--redraw-key-tick key))))
+      (rounded-ui--sync))))
 
 (defun rounded-ui--exit ()
   "Remove decorations from the active minibuffer before it exits."
-  (let* ((window (active-minibuffer-window))
-         (state (gethash window rounded-ui--windows)))
-    (when state (rounded-ui--detach window state))))
+  (when-let* ((window (active-minibuffer-window))
+              (state (gethash window rounded-ui--windows)))
+    (rounded-ui--detach window state)))
 
 (defun rounded-ui--reserve-rows ()
   "Limit vertical Icomplete candidates to leave room for both borders.

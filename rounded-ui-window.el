@@ -91,7 +91,6 @@ Only existing frames are kept.  Zero disables extra tab retention."
 (defconst rounded-ui--strip-tail 3
   "Pixels reserved after the SVG for the end-of-line glyph.")
 
-
 (defvar rounded-ui--strip-buffers (make-hash-table :test #'eq)
   "Hash table mapping strip frames to their dedicated buffers.")
 
@@ -280,23 +279,24 @@ RADIUS is the outer corner radius in pixels.  COLOR is the stroke color."
   "Return the vector of strip frames for WINDOW with COUNT active slots.
 New slots start empty.  Return surplus frames to the shared pool or
 hide them for reuse by WINDOW when pooling is disabled."
-  (let ((frames (gethash window rounded-ui--window-strips-table)))
-    (when (< (length frames) count)
-      (setq frames (vconcat frames (make-vector (- count (length frames)) nil)))
-      (puthash window frames rounded-ui--window-strips-table))
-    (when (< count (length frames))
-      (if (> rounded-ui-window-prewarm-count 0)
-          (progn
-            (mapc #'rounded-ui--release-strip (seq-drop frames count))
-            (setq frames (seq-take frames count))
-            (puthash window frames rounded-ui--window-strips-table))
-        ;; Without a shared pool, keep popup fragments local to this window.
-        (let ((pgtk-wait-for-event-timeout rounded-ui--strip-timeout))
-          (cl-loop for i from count below (length frames)
-                   for frame = (aref frames i)
-                   when (and (frame-live-p frame) (frame-visible-p frame))
-                   do (make-frame-invisible frame)))))
-    frames))
+  (let* ((frames (gethash window rounded-ui--window-strips-table))
+         (size (length frames)))
+    (cond
+     ((< size count)
+      (puthash window (vconcat frames (make-vector (- count size) nil))
+               rounded-ui--window-strips-table))
+     ((= size count) frames)
+     ((> rounded-ui-window-prewarm-count 0)
+      (mapc #'rounded-ui--release-strip (seq-drop frames count))
+      (puthash window (seq-take frames count) rounded-ui--window-strips-table))
+     (t
+      ;; Without a shared pool, keep popup fragments local to this window.
+      (let ((pgtk-wait-for-event-timeout rounded-ui--strip-timeout))
+        (cl-loop for i from count below size
+                 for frame = (aref frames i)
+                 when (and (frame-live-p frame) (frame-visible-p frame))
+                 do (make-frame-invisible frame)))
+      frames))))
 
 ;;;; Popup clipping
 
@@ -467,9 +467,10 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
       (unless (equal gap (face-attribute face attr frame))
         (set-face-attribute face frame attr gap)))))
 
-(defun rounded-ui--window-color (face frame)
-  "Return the background color of FACE on FRAME in SVG format."
-  (rounded-ui--svg-color (face-background face frame 'default) frame))
+(defun rounded-ui--gap-color (frame)
+  "Return the SVG color between window outlines on FRAME."
+  (rounded-ui--svg-color
+   (face-background 'rounded-ui-window-background frame 'default) frame))
 
 ;;; Spare strip frames
 
@@ -508,8 +509,7 @@ Reschedule as needed until all eligible parents have enough strips."
                     rounded-ui--window-timer (active-minibuffer-window))
           (let ((window-min-width 1) (window-min-height 1)
                 (frame-resize-pixelwise t) (frame-inhibit-implied-resize t)
-                (gap (rounded-ui--window-color
-                      'rounded-ui-window-background parent)))
+                (gap (rounded-ui--gap-color parent)))
             (rounded-ui--release-strip
              (rounded-ui--make-strip parent 0 0 32 12 gap))))
         (rounded-ui--schedule-prewarm t)))))
@@ -549,7 +549,7 @@ COUNT is the number of visible windows on the current tab."
 (defun rounded-ui--sync-frame-windows (frame retired)
   "Update outlines on FRAME, reusing RETIRED vectors of strip frames.
 Assign vectors to new windows before releasing any surplus strips."
-  (let ((gap (rounded-ui--window-color 'rounded-ui-window-background frame)))
+  (let ((gap (rounded-ui--gap-color frame)))
     (rounded-ui--window-style frame gap)
     (let ((windows (window-list frame 'no-minibuf)))
       (dolist (window windows)
@@ -590,16 +590,16 @@ Assign vectors to new windows before releasing any surplus strips."
   "Redraw previously hidden PGTK popups when they reopen."
   ;; PGTK can leave stale border and scroll bar colors on popups
   ;; created before the strips.
+  (setq rounded-ui--existing-popups
+        (and rounded-ui-window-mode
+             (cl-delete-if-not #'frame-live-p rounded-ui--existing-popups
+                               :key #'car)))
   (dolist (entry rounded-ui--existing-popups)
-    (let ((frame (car entry)))
-      (if (and rounded-ui-window-mode (frame-live-p frame))
-          (let ((window (rounded-ui--popup-window frame)))
-            (when (and window (not (cdr entry))
-                       (gethash window rounded-ui--windows))
-              (redraw-frame frame))
-            (setcdr entry window))
-        (setq rounded-ui--existing-popups
-              (delq entry rounded-ui--existing-popups))))))
+    (let* ((frame (car entry))
+           (window (rounded-ui--popup-window frame)))
+      (when (and window (not (cdr entry)) (gethash window rounded-ui--windows))
+        (redraw-frame frame))
+      (setcdr entry window))))
 
 (defun rounded-ui--window-sync ()
   "Synchronize window outlines with the current frames and popup bounds.

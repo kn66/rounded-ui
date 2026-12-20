@@ -16,15 +16,17 @@
 (defun rounded-ui--tab-fill ()
   "Return the selected tab background as an SVG color."
   (let* ((bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
-         (tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default))))
-    (when (equal tab bar)
-      (setq tab (color-name-to-rgb (face-background 'default)))
-      (when (equal tab bar)
-        (setq tab (color-blend
-                   (color-name-to-rgb
-                    (face-foreground 'tab-bar-tab nil 'default))
-                   bar 0.18))))
-    (apply #'color-rgb-to-hex (append tab '(2)))))
+         (tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default)))
+         (background (if (equal tab bar)
+                         (color-name-to-rgb (face-background 'default))
+                       tab))
+         (fill (if (equal background bar)
+                   (color-blend
+                    (color-name-to-rgb
+                     (face-foreground 'tab-bar-tab nil 'default))
+                    bar 0.18)
+                 background)))
+    (apply #'color-rgb-to-hex (append fill '(2)))))
 
 (defun rounded-ui--tab-cap (height radius fill right)
   "Return a display string for one rounded tab end in color FILL.
@@ -58,10 +60,10 @@ non-nil, or the left end otherwise."
             (label (copy-sequence name)))
        (add-face-text-property 0 (length label)
                                `(:box nil :background ,fill) nil label)
-       (setq label (concat (rounded-ui--tab-cap height radius fill nil)
-                           label (rounded-ui--tab-cap height radius fill t)))
-       (cl-substitute `(current-tab menu-item ,label ,@rest)
-                      item keymap :test #'eq)))
+       (let ((rounded (concat (rounded-ui--tab-cap height radius fill nil)
+                              label (rounded-ui--tab-cap height radius fill t))))
+         (cl-substitute `(current-tab menu-item ,rounded . ,rest)
+                        item keymap :test #'eq))))
     (_ keymap)))
 
 (defun rounded-ui--set-tab-advice (enabled)

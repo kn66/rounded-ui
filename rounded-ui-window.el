@@ -505,36 +505,36 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
                                    rounded-ui-window-prewarm-count))
                 return parent)))
 
-(defun rounded-ui--schedule-prewarm (&optional continuing)
-  "Keep one timer while a parent needs spare strips, otherwise cancel it.
-Wait for idle time unless CONTINUING an existing prewarm cycle."
+(defun rounded-ui--wait-for-idle ()
+  "Wait for Emacs to be idle before creating the next spare strip."
+  (setq rounded-ui--prewarm-timer
+        (run-with-idle-timer (max 0 rounded-ui-window-prewarm-delay)
+                             nil #'rounded-ui--prewarm-one)))
+
+(defun rounded-ui--schedule-prewarm ()
+  "Keep one timer while a parent needs spare strips, otherwise cancel it."
   (if (rounded-ui--prewarm-parent)
-      (with-memoization rounded-ui--prewarm-timer
-        ;; Frame events can reset the idle clock.  Recheck it at each interval.
-        (if continuing
-            (run-at-time (max 0.01 rounded-ui-window-prewarm-interval)
-                         nil #'rounded-ui--prewarm-one)
-          (run-with-idle-timer (max 0 rounded-ui-window-prewarm-delay)
-                               nil #'rounded-ui--prewarm-one)))
+      (unless rounded-ui--prewarm-timer
+        (rounded-ui--wait-for-idle))
     (when rounded-ui--prewarm-timer
       (cancel-timer (cl-shiftf rounded-ui--prewarm-timer nil)))))
 
 (defun rounded-ui--prewarm-one ()
-  "Allocate at most one spare strip while idle.
-Reschedule as needed until all eligible parents have enough strips."
+  "Allocate at most one spare strip during an idle period."
   (setq rounded-ui--prewarm-timer nil)
   (when-let* ((parent (rounded-ui--prewarm-parent)))
-    (let ((idle (current-idle-time)))
-      (if (or (not idle) (time-less-p idle rounded-ui-window-prewarm-delay))
-          (rounded-ui--schedule-prewarm)
-        (unless (or (input-pending-p)
-                    rounded-ui--window-timer (active-minibuffer-window))
-          (let ((window-min-width 1) (window-min-height 1)
-                (frame-resize-pixelwise t) (frame-inhibit-implied-resize t)
-                (gap (rounded-ui--gap-color parent)))
-            (rounded-ui--release-strip
-             (rounded-ui--make-strip parent 0 0 32 12 gap))))
-        (rounded-ui--schedule-prewarm t)))))
+    (unless (or (input-pending-p)
+                rounded-ui--window-timer (active-minibuffer-window))
+      (let ((window-min-width 1) (window-min-height 1)
+            (frame-resize-pixelwise t) (frame-inhibit-implied-resize t)
+            (gap (rounded-ui--gap-color parent)))
+        (rounded-ui--release-strip
+         (rounded-ui--make-strip parent 0 0 32 12 gap))))
+    ;; Frame events can reset the idle clock.  Keep the interval relative.
+    (when (rounded-ui--prewarm-parent)
+      (with-memoization rounded-ui--prewarm-timer
+        (run-at-time (max 0.01 rounded-ui-window-prewarm-interval)
+                     nil #'rounded-ui--wait-for-idle)))))
 
 (defun rounded-ui--sync-pools ()
   "Remove unusable strips and update the prewarm timer."

@@ -203,6 +203,37 @@ Restore the window layout before restoring the original mode setting."
 
 ;;;; Frame reuse and cleanup
 
+(ert-deftest rounded-ui-window-prewarms-on-idle ()
+  "Fill the spare pool one frame at a time using real Emacs timers."
+  (skip-unless (rounded-ui-test--outline-display-p))
+  (let ((rounded-ui-window-prewarm-count 3)
+        (rounded-ui-window-prewarm-delay 0.03)
+        (rounded-ui-window-prewarm-interval 0.1)
+        (parent (selected-frame)))
+    (rounded-ui-test--with-single-window
+      (rounded-ui-window-mode 1)
+      (should-not (alist-get parent rounded-ui--strip-pools))
+      ;; Idle timers need the command loop to wait for input.
+      (let* ((start (current-time))
+             (timer
+              (run-at-time
+               0.05 0.05
+               (lambda ()
+                 (when (= (length (alist-get parent rounded-ui--strip-pools))
+                          rounded-ui-window-prewarm-count)
+                   (exit-recursive-edit))))))
+        (unwind-protect
+            (with-timeout (5 (ert-fail "Spare frames did not arrive"))
+              (recursive-edit))
+          (cancel-timer timer))
+        (should (>= (float-time (time-since start))
+                    (* 2 rounded-ui-window-prewarm-interval))))
+      (should-not rounded-ui--prewarm-timer)
+      (let ((spares (alist-get parent rounded-ui--strip-pools)))
+        (should (= (length spares) 3))
+        (should (seq-every-p #'frame-live-p spares))
+        (should-not (seq-some #'frame-visible-p spares))))))
+
 (ert-deftest rounded-ui-window-pools-and-reuses-hidden-strips ()
   "Prewarm hidden strips only when idle and reuse them across window splits."
   (skip-unless (rounded-ui-test--outline-display-p 51))
@@ -217,18 +248,15 @@ Restore the window layout before restoring the original mode setting."
                   (rounded-ui--window-sync)
                   (cancel-timer rounded-ui--prewarm-timer)
                   (rounded-ui--prewarm-one)))
-        (cl-letf (((symbol-function 'current-idle-time) (lambda () 0)))
+        (cl-letf (((symbol-function 'input-pending-p) (lambda (&rest _) t)))
           (tick)
           (should-not (alist-get parent rounded-ui--strip-pools)))
 
-        (cl-letf (((symbol-function 'current-idle-time) (lambda () 61))
-                  ((symbol-function 'input-pending-p) (lambda (&rest _) t)))
-          (tick)
-          (should-not (alist-get parent rounded-ui--strip-pools)))
-
-        (cl-letf (((symbol-function 'current-idle-time) (lambda () 61))
-                  ((symbol-function 'input-pending-p)
-                   (lambda (&rest _) nil)))
+        (cl-letf (((symbol-function 'input-pending-p) (lambda (&rest _) nil)))
+          (cl-letf (((symbol-function 'active-minibuffer-window)
+                     (lambda () (minibuffer-window parent))))
+            (tick)
+            (should-not (alist-get parent rounded-ui--strip-pools)))
           (dotimes (_ 6) (tick))))
 
       (should-not rounded-ui--prewarm-timer)

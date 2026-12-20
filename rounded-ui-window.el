@@ -1,0 +1,625 @@
+;;; rounded-ui-window.el --- Ordinary window outlines -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Draw window outlines with reusable child frames.  Clip the outline
+;; around visible popups and reuse frames across window and tab changes.
+;; The entry point in rounded-ui.el manages the global mode and hooks.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'color)
+(require 'seq)
+(require 'svg)
+(require 'rounded-ui-render)
+
+;;; Window outlines
+
+(defcustom rounded-ui-window-radius 12
+  "Outer corner radius in pixels for ordinary windows."
+  :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-window-padding-x 9
+  "Pixels between the outline and each side of the window, minimum three."
+  :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-window-padding-y 11
+  "Pixels above and below the window inside the outline.
+The padding and stroke together occupy at least four pixels per side."
+  :type 'natnum :group 'rounded-ui)
+
+(defface rounded-ui-window-border-active '((t :inherit minibuffer-prompt))
+  "Foreground color of the selected window's border."
+  :group 'rounded-ui)
+
+(defface rounded-ui-window-border-inactive '((t ()))
+  "Foreground color of unselected window borders.
+If unspecified, mix 25% of the default foreground into the background."
+  :group 'rounded-ui)
+
+(defun rounded-ui--window-border-color (w)
+  "Return the SVG outline color for window W.
+Use the active face for the selected window of each frame.  If the
+inactive face has no foreground, blend the default face colors."
+  (let* ((frame (window-frame w))
+         (color (if (eq w (frame-selected-window frame))
+                    (face-foreground
+                     'rounded-ui-window-border-active frame 'default)
+                  (face-foreground
+                   'rounded-ui-window-border-inactive frame t))))
+    (if color
+        (rounded-ui--svg-color color frame)
+      (apply #'color-rgb-to-hex
+             (append (color-blend
+                      (color-name-to-rgb (face-foreground 'default frame) frame)
+                      (color-name-to-rgb (face-background 'default frame) frame)
+                      0.25)
+                     '(2))))))
+
+(defcustom rounded-ui-window-gap 6
+  "Minimum gap in pixels between outlines, at least three."
+  :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-window-prewarm-count 6
+  "Maximum number of spare strips per parent frame.
+Set to zero before enabling the mode to disable the spare pool."
+  :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-window-tab-cache-limit 16
+  "Maximum extra strips retained for larger layouts in other tabs.
+Only existing frames are kept.  Zero disables extra tab retention."
+  :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-window-prewarm-delay 0.5
+  "Seconds of idle time before creating spare strips."
+  :type 'number :group 'rounded-ui)
+
+(defcustom rounded-ui-window-prewarm-interval 0.2
+  "Idle seconds between successive spare strip creations."
+  :type 'number :group 'rounded-ui)
+
+(defface rounded-ui-window-background
+  '((t :inherit default))
+  "Background outside rounded windows, inherited from the frame's default face."
+  :group 'rounded-ui)
+
+(defconst rounded-ui--strip-tail 3
+  "Pixels reserved after the SVG for the end-of-line glyph.")
+
+
+(defvar rounded-ui--strip-buffers (make-hash-table :test #'eq)
+  "Hash table mapping strip frames to their dedicated buffers.")
+
+(defun rounded-ui--delete-strip (frame)
+  "Delete strip FRAME and kill its registered buffer.
+The buffer can outlive FRAME when Emacs deletes its parent."
+  (when-let* ((buffer (gethash frame rounded-ui--strip-buffers)))
+    (remhash frame rounded-ui--strip-buffers)
+    (when (frame-live-p frame) (delete-frame frame t))
+    (when (buffer-live-p buffer) (kill-buffer buffer))))
+
+;; PGTK can wait 100 ms per unmapped decoration for a GTK event.
+;; Limit this wait only while creating or hiding our own strips.
+
+(defvar pgtk-wait-for-event-timeout)
+
+(defconst rounded-ui--strip-timeout 0.001
+  "Maximum wait in seconds for a PGTK event during strip setup.")
+
+(defun rounded-ui--make-strip (parent x y width height background)
+  "Return a hidden strip frame on PARENT with color BACKGROUND.
+X and Y are pixel offsets from the top left of PARENT.  WIDTH and
+HEIGHT are image dimensions in pixels.  Reserve extra width for the
+end-of-line glyph and register the dedicated buffer for cleanup."
+  ;; These private frames should not run normal frame setup (fonts,
+  ;; dividers, tab bars) or redisplay before their image is ready.
+  (let* ((before-make-frame-hook nil)
+         (after-make-frame-functions nil)
+         (inhibit-redisplay t)
+         (pgtk-wait-for-event-timeout rounded-ui--strip-timeout)
+         (frame (make-frame
+                 `((parent-frame . ,parent)
+                   (rounded-ui-strip . t)
+                   (alpha-background . 0)
+                   (left . ,x) (top . ,y) (visibility . nil)
+                   (width . (text-pixels . ,(+ width rounded-ui--strip-tail)))
+                   (height . (text-pixels . ,height))
+                   (background-color . ,background) (font . "Monospace-2")
+                   (undecorated . t) (no-accept-focus . t) (no-focus-on-map . t)
+                   (no-other-frame . t) (skip-taskbar . t)
+                   (desktop-dont-save . t)
+                   (internal-border-width . 0) (child-frame-border-width . 0)
+                   (left-fringe . 0) (right-fringe . 0) (minibuffer . nil)
+                   (right-divider-width . 0) (bottom-divider-width . 0)
+                   (menu-bar-lines . 0) (tool-bar-lines . 0) (tab-bar-lines . 0)
+                   (vertical-scroll-bars . nil)
+                   (horizontal-scroll-bars . nil))))
+         (window (frame-root-window frame))
+         (buffer (generate-new-buffer " *rounded-ui-strip*")))
+
+    (puthash frame buffer rounded-ui--strip-buffers)
+    (with-current-buffer buffer
+      (setq-local mode-line-format nil
+                  header-line-format nil
+                  tab-line-format nil
+                  cursor-type nil line-spacing nil display-line-numbers nil
+                  truncate-lines nil truncate-partial-width-windows nil
+                  buffer-undo-list t)
+      (set-window-buffer window buffer))
+    (set-window-fringes window 0 0 nil t)
+    (set-window-dedicated-p window t)
+    frame))
+
+(defvar rounded-ui--strip-pools nil
+  "Alist of parent frames and their hidden, unassigned strips.")
+
+(defvar rounded-ui--prewarm-timer nil
+  "Timer for the next spare strip, or nil when none is scheduled.")
+
+(defvar rounded-ui-window-mode)
+
+(defun rounded-ui--release-strip (frame)
+  "Hide strip FRAME and return it to its parent's pool if space permits.
+Delete the strip if it cannot be reused or window mode is off."
+  (let ((parent (and (frame-live-p frame) (frame-parent frame))))
+    (if (and rounded-ui-window-mode parent
+             (buffer-live-p (gethash frame rounded-ui--strip-buffers))
+             (< (length (alist-get parent rounded-ui--strip-pools))
+                rounded-ui-window-prewarm-count))
+        ;; Avoid a separate GTK round trip for every hidden edge.
+        (let ((pgtk-wait-for-event-timeout nil))
+          (when (frame-visible-p frame) (make-frame-invisible frame))
+          (push frame (alist-get parent rounded-ui--strip-pools)))
+      (rounded-ui--delete-strip frame))))
+
+(defun rounded-ui--usable-strip-p (frame)
+  "Return non-nil if strip FRAME and its registered buffer are live."
+  (and (frame-live-p frame)
+       (buffer-live-p (gethash frame rounded-ui--strip-buffers))))
+
+(defun rounded-ui--take-strip (parent key)
+  "Remove and return a reusable strip from the pool of PARENT.
+Prefer a strip whose cached image matches KEY.  Return nil if no
+usable strip remains."
+  (let* ((pool (assq parent rounded-ui--strip-pools))
+         (match (seq-find (lambda (f)
+                            (and (rounded-ui--usable-strip-p f)
+                                 (equal key
+                                        (frame-parameter f 'rounded-ui-image))))
+                          (cdr pool))))
+    (if match
+        (progn
+          (setcdr pool (delq match (cdr pool)))
+          match)
+      (while (and (cdr pool) (not (rounded-ui--usable-strip-p (cadr pool))))
+        (rounded-ui--delete-strip (pop (cdr pool))))
+      (when (cdr pool) (pop (cdr pool))))))
+
+(defun rounded-ui--place-strip (frame parent x y width height background key)
+  "Show a strip on PARENT and return its frame, reusing FRAME if usable.
+X and Y are pixel offsets from the top left of PARENT.  WIDTH and
+HEIGHT are image dimensions in pixels.  Redraw when BACKGROUND or
+KEY changes.  KEY holds the arguments to `rounded-ui--border-strip'."
+  (let ((window-min-width 1) (window-min-height 1)
+        (frame-resize-pixelwise t))
+    (unless (rounded-ui--usable-strip-p frame)
+      (rounded-ui--delete-strip frame)
+      (setq frame (or (rounded-ui--take-strip parent key)
+                      (rounded-ui--make-strip parent x y
+                                              width height background))))
+
+    ;; Global bar toggles can also resize child frames created earlier.
+    (dolist (bar '(tab-bar-lines tool-bar-lines menu-bar-lines))
+      (when (> (or (frame-parameter frame bar) 0) 0)
+        (set-frame-parameter frame bar 0)))
+
+    (unless (and (equal key (frame-parameter frame 'rounded-ui-image))
+                 (equal background (frame-parameter frame 'background-color)))
+      (let ((svg (apply #'rounded-ui--border-strip key))
+            (window (frame-root-window frame)))
+        (with-current-buffer (window-buffer window)
+          (erase-buffer)
+          (insert-image
+           (svg-image svg :scale 1 :ascent 'center
+                      :mask (list 'heuristic (color-values background parent))))
+          (goto-char (point-min))
+          (set-window-point window (point-min)))
+        (unless (equal background (frame-parameter frame 'background-color))
+          (set-frame-parameter frame 'background-color background))
+        (set-frame-parameter frame 'rounded-ui-image key)))
+
+    (unless (and (= (frame-pixel-width frame) (+ width rounded-ui--strip-tail))
+                 (= (frame-pixel-height frame) height))
+      (set-frame-size frame (+ width rounded-ui--strip-tail) height t))
+    (unless (equal (cons x y) (frame-parameter frame 'rounded-ui-position))
+      (set-frame-position frame x y)
+      (set-frame-parameter frame 'rounded-ui-position (cons x y)))
+    (unless (eq t (frame-visible-p frame)) (make-frame-visible frame))
+    frame))
+
+;;; Outline geometry and popup clipping
+
+(defun rounded-ui--border-insets ()
+  "Return outline padding in pixels as (HORIZONTAL . VERTICAL)."
+  ;; Reserve one pixel for the stroke and space for the trailing glyph.
+  (cons (1+ (max rounded-ui--strip-tail rounded-ui-window-padding-x))
+        (1+ (max 3 rounded-ui-window-padding-y))))
+
+(defun rounded-ui--border-strip (view width height radius color)
+  "Return an SVG showing VIEW of a WIDTH by HEIGHT pixel outline.
+VIEW is (X Y WIDTH HEIGHT) in pixels relative to the outline's origin.
+RADIUS is the outer corner radius in pixels.  COLOR is the stroke color."
+  (pcase-let* ((`(,x ,y ,w ,h) view)
+               (svg (svg-create w h :viewBox (format "%d %d %d %d" x y w h)))
+               (r (max 0 (- radius 0.5))))
+    (svg-rectangle svg 0.5 0.5 (1- width) (1- height)
+                   :rx r :ry r :fill "none" :stroke color :stroke-width 1)
+    svg))
+
+(defvar rounded-ui--window-strips-table (make-hash-table :test #'eq)
+  "Reusable strip frames keyed by the window they surround.")
+
+(defun rounded-ui--window-strips (w count)
+  "Return the vector of strip frames for window W with COUNT active slots.
+New slots start empty.  Return surplus frames to the shared pool or
+hide them for reuse by W when pooling is disabled."
+  (let ((frames (gethash w rounded-ui--window-strips-table)))
+    (when (< (length frames) count)
+      (setq frames (vconcat frames (make-vector (- count (length frames)) nil)))
+      (puthash w frames rounded-ui--window-strips-table))
+    (when (< count (length frames))
+      (if (> rounded-ui-window-prewarm-count 0)
+          (progn
+            (mapc #'rounded-ui--release-strip (seq-drop frames count))
+            (setq frames (seq-take frames count))
+            (puthash w frames rounded-ui--window-strips-table))
+        ;; Without a shared pool, keep popup fragments local to this window.
+        (let ((pgtk-wait-for-event-timeout rounded-ui--strip-timeout))
+          (cl-loop for i from count below (length frames)
+                   for frame = (aref frames i)
+                   when (and (frame-live-p frame) (frame-visible-p frame))
+                   do (make-frame-invisible frame)))))
+    frames))
+
+(defun rounded-ui--visible-strips (view horizontal popups)
+  "Return the visible pieces of VIEW after clipping it around POPUPS.
+VIEW is (X Y WIDTH HEIGHT).  Each popup is (LEFT TOP RIGHT BOTTOM).
+Both use pixels relative to the outline's top left corner.
+Order pieces left to right if HORIZONTAL, otherwise top to bottom."
+  (pcase-let* ((`(,x ,y ,w ,h) view)
+               (start (if horizontal x y))
+               (end (+ start (if horizontal w h)))
+               (cuts nil) (pieces nil))
+
+    ;; Every child frame extends past the SVG's right edge.
+    (pcase-dolist (`(,left ,top ,right ,bottom) popups)
+      (setq left (- left rounded-ui--strip-tail))
+      (when (and (< x right) (< left (+ x w)) (< y bottom) (< top (+ y h)))
+        (push (if horizontal (cons left right) (cons top bottom)) cuts)))
+
+    (dolist (cut (nconc (sort cuts :key #'car) (list (cons end end))))
+      (let ((length (- (car cut) start)))
+        (when (>= length (if horizontal 1 4))
+          (push (if horizontal (list start y length h) (list x start w length))
+                pieces)))
+      (setq start (max start (cdr cut))))
+    (nreverse pieces)))
+
+(defun rounded-ui--clip-edges (edges cuts)
+  "Clip EDGES around popup bounds CUTS and return at most six views.
+EDGES lists the top, bottom, left and right views in that order.
+See `rounded-ui--visible-strips' for the view and popup formats."
+  (let (primary extra)
+    ;; Append fragments last so splitting one edge leaves the other
+    ;; edges in their existing frames, with their cached SVGs intact.
+    (cl-loop for edge in edges for i from 0
+             for horizontal = (< i 2)
+             for views = (rounded-ui--visible-strips edge horizontal cuts)
+             for pieces = (cl-loop for view in views
+                                   for (_ _ width height) = view
+                                   collect (cons (if horizontal width height)
+                                                 view))
+             when pieces do
+             (push (car pieces) primary)
+             (setq extra (nconc extra (cdr pieces))))
+
+    (let ((pieces (nconc (nreverse primary) extra)))
+      (when (> (length pieces) 6)
+        (setq pieces (seq-take (sort pieces :key #'car :lessp #'>) 6)))
+      (mapcar #'cdr pieces))))
+
+(defun rounded-ui--outline-window (w gap popups)
+  "Draw the outline of window W using GAP as the background color.
+Exclude areas covered by POPUPS on the same parent frame.
+See `rounded-ui--visible-popups' for the format of POPUPS."
+  (pcase-let* ((parent (window-frame w))
+               (`(,left ,top ,right ,bottom) (window-pixel-edges w))
+               (`(,px . ,py) (rounded-ui--border-insets))
+               (width (- (+ right (* 2 px))
+                         left (window-right-divider-width w)))
+               (body (- bottom top (window-bottom-divider-width w)))
+               (height (+ body (* 2 py)))
+               (side (- px rounded-ui--strip-tail))
+
+               ;; The inner arc must fit through or outside the unpainted
+               ;; corner (side, py).  Solve (r-x)^2 + (r-y)^2 = r^2
+               ;; for the largest inner radius that clears that point.
+               (x (1- side)) (y (1- py))
+               (radius (min rounded-ui-window-radius (/ width 2) (/ height 2)
+                            (+ 1 x y (floor (sqrt (* 2 x y))))))
+
+               (color (rounded-ui--window-border-color w))
+               (ox (- left px)) (oy (- top py))
+               (cuts (cl-loop for (frame l u r b) in popups
+                              when (eq frame parent)
+                              collect (list (- l ox) (- u oy)
+                                            (- r ox) (- b oy))))
+               (edges `((0 0 ,width ,py)
+                        (0 ,(- height py) ,width ,py)
+                        (0 ,py ,side ,body)
+                        (,(- width side) ,py ,side ,body)))
+               (views (if cuts (rounded-ui--clip-edges edges cuts) edges))
+               (frames (rounded-ui--window-strips w (length views))))
+
+    (cl-loop for view in views
+             for (dx dy sw sh) = view
+             for i from 0
+             for spec = (list view width height radius color)
+             do (aset frames i
+                      (rounded-ui--place-strip
+                       (aref frames i) parent (+ ox dx) (+ oy dy)
+                       sw sh gap spec)))))
+
+(defvar rounded-ui--window-timer nil
+  "Timer for the pending outline update, or nil.")
+
+(defvar rounded-ui--window-frames nil
+  "Original frame parameters and face colors, keyed by parent frame.")
+
+(defvar rounded-ui--popup-bounds nil
+  "Popup bounds returned by `rounded-ui--visible-popups' at the last update.")
+
+(defvar rounded-ui--existing-popups nil
+  "Alist of PGTK children predating the outlines and their last visibility.")
+
+(defun rounded-ui--visible-popups ()
+  "Return bounds of visible child frames other than outline strips.
+Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
+  ;; PGTK can paint a newer sibling over a reused completion frame.
+  (cl-loop for f in (visible-frame-list)
+           for parent = (frame-parent f)
+           when (and parent (not (frame-parameter f 'rounded-ui-strip)))
+           collect (pcase-let ((`(,x . ,y) (frame-position f)))
+                     (list parent x y (+ x (frame-pixel-width f))
+                           (+ y (frame-pixel-height f))))))
+
+(defun rounded-ui--extra-divider-height (frame)
+  "Return the extra divider height in pixels for stacked windows on FRAME."
+  (if-let* ((params (cadr (assq frame rounded-ui--window-frames))))
+      (let ((single (+ (cdr (rounded-ui--border-insets))
+                       (max rounded-ui-window-gap rounded-ui--strip-tail)))
+            (original (or (alist-get 'bottom-divider-width params) 0)))
+        (max 0 (- (frame-parameter frame 'bottom-divider-width)
+                  (max original single))))
+    0))
+
+(defun rounded-ui--window-style (frame gap)
+  "Reserve space for outlines on FRAME and use GAP as the gap color.
+Save the original frame parameters and face colors on the first call."
+  ;; Change only this frame.  In particular, leave window-divider-mode alone.
+  (unless (assq frame rounded-ui--window-frames)
+    (let ((params (mapcar (lambda (key) (cons key (frame-parameter frame key)))
+                          '(internal-border-width
+                            right-divider-width bottom-divider-width)))
+          (faces (cl-loop for face in '(internal-border
+                                        window-divider
+                                        window-divider-first-pixel
+                                        window-divider-last-pixel)
+                          for attr = (if (eq face 'internal-border)
+                                         :background :foreground)
+                          collect (list face attr
+                                        (face-attribute face attr frame)))))
+      (push (list frame params faces) rounded-ui--window-frames)))
+
+  (pcase-let ((`(,px . ,py) (rounded-ui--border-insets)))
+    (pcase-dolist (`(,key . ,original)
+                   (cadr (assq frame rounded-ui--window-frames)))
+      (let ((size (+ (max rounded-ui-window-gap rounded-ui--strip-tail)
+                     (pcase key
+                       ('right-divider-width (* 2 px))
+                       ('bottom-divider-width
+                        (if (cl-every (lambda (w) (window-at-side-p w 'bottom))
+                                      (window-list frame 'no-minibuf))
+                            py
+                          (* 2 py)))
+                       ('internal-border-width (max px py))))))
+        (setq size (max size (or original 0)))
+        (unless (equal size (frame-parameter frame key))
+          (set-frame-parameter frame key size)))))
+
+  (dolist (entry (nth 2 (assq frame rounded-ui--window-frames)))
+    (pcase-let ((`(,face ,attr ,_) entry))
+      (unless (equal gap (face-attribute face attr frame))
+        (set-face-attribute face frame attr gap)))))
+
+(defun rounded-ui--window-color (face frame)
+  "Return the background color of FACE on FRAME in SVG format."
+  (rounded-ui--svg-color (face-background face frame 'default) frame))
+
+;;; Spare strip frames
+
+(defun rounded-ui--prewarm-parent ()
+  "Return a visible parent ready for more spare strips, or nil."
+  (and rounded-ui-window-mode
+       (cl-loop for (parent) in rounded-ui--window-frames
+                when (and (frame-live-p parent) (eq t (frame-visible-p parent))
+                          (not (assq parent rounded-ui--popup-bounds))
+                          (< (length (alist-get parent rounded-ui--strip-pools))
+                             rounded-ui-window-prewarm-count))
+                return parent)))
+
+(defun rounded-ui--schedule-prewarm (&optional continuing)
+  "Schedule the next strip allocation if a parent needs spare strips.
+Wait for idle time unless CONTINUING an existing prewarm cycle."
+  (when (and (not rounded-ui--prewarm-timer) (rounded-ui--prewarm-parent))
+    ;; A frame event can reset Emacs's idle clock.  Recheck idleness
+    ;; after each interval instead of accumulating absolute idle times.
+    (setq rounded-ui--prewarm-timer
+          (if continuing
+              (run-at-time (max 0.01 rounded-ui-window-prewarm-interval)
+                           nil #'rounded-ui--prewarm-one)
+            (run-with-idle-timer (max 0 rounded-ui-window-prewarm-delay)
+                                 nil #'rounded-ui--prewarm-one)))))
+
+(defun rounded-ui--prewarm-one ()
+  "Allocate at most one spare strip while idle.
+Reschedule as needed until all eligible parents have enough strips."
+  (setq rounded-ui--prewarm-timer nil)
+  (when-let* ((parent (rounded-ui--prewarm-parent)))
+    (let ((idle (current-idle-time)))
+      (if (or (not idle) (time-less-p idle rounded-ui-window-prewarm-delay))
+          (rounded-ui--schedule-prewarm)
+        (unless (or (input-pending-p)
+                    rounded-ui--window-timer (active-minibuffer-window))
+          (let ((window-min-width 1) (window-min-height 1)
+                (frame-resize-pixelwise t) (frame-inhibit-implied-resize t)
+                (gap (rounded-ui--window-color
+                      'rounded-ui-window-background parent)))
+            (rounded-ui--release-strip
+             (rounded-ui--make-strip parent 0 0 32 12 gap))))
+        (rounded-ui--schedule-prewarm t)))))
+
+(defun rounded-ui--sync-pools ()
+  "Remove unusable strips and update the prewarm timer."
+  (dolist (pool rounded-ui--strip-pools)
+    (if (and rounded-ui-window-mode (frame-live-p (car pool)))
+        (dolist (frame (cdr pool))
+          (unless (rounded-ui--usable-strip-p frame)
+            (rounded-ui--delete-strip frame)
+            (setcdr pool (delq frame (cdr pool)))))
+      (mapc #'rounded-ui--delete-strip (cdr pool))
+      (setq rounded-ui--strip-pools (delq pool rounded-ui--strip-pools))))
+
+  (when (and rounded-ui--prewarm-timer (not (rounded-ui--prewarm-parent)))
+    (cancel-timer rounded-ui--prewarm-timer)
+    (setq rounded-ui--prewarm-timer nil))
+  (rounded-ui--schedule-prewarm))
+
+(defun rounded-ui--tab-reserve (frame count)
+  "Return the number of spare strips to keep for other tabs on FRAME.
+COUNT is the number of visible windows on the current tab."
+  (if (or (zerop rounded-ui-window-prewarm-count)
+          (zerop rounded-ui-window-tab-cache-limit))
+      0
+    (let ((largest count))
+      (dolist (tab (frame-parameter frame 'tabs))
+        (when-let* ((state (alist-get 'ws (cdr tab))))
+          (setq largest (max largest (length (window-state-buffers state))))))
+      (min rounded-ui-window-tab-cache-limit (* 4 (- largest count))))))
+
+;;; Outline updates
+
+(defun rounded-ui--sync-frame-windows (frame retired)
+  "Update outlines on FRAME, reusing RETIRED vectors of strip frames.
+Assign vectors to new windows before releasing any surplus strips."
+  (let ((gap (rounded-ui--window-color 'rounded-ui-window-background frame)))
+    (rounded-ui--window-style frame gap)
+    (let ((windows (window-list frame 'no-minibuf)))
+      (dolist (w windows)
+        (when (and retired (not (gethash w rounded-ui--window-strips-table)))
+          (puthash w (pop retired) rounded-ui--window-strips-table))
+        (rounded-ui--outline-window w gap rounded-ui--popup-bounds))
+
+      ;; Keep only the difference from the largest saved layout.  This
+      ;; limit never increases the number of frames generated on idle.
+      (when (or retired (> (length (alist-get frame rounded-ui--strip-pools))
+                           rounded-ui-window-prewarm-count))
+        (let ((rounded-ui-window-prewarm-count
+               (+ rounded-ui-window-prewarm-count
+                  (rounded-ui--tab-reserve frame (length windows)))))
+          (dolist (strips retired)
+            (mapc #'rounded-ui--release-strip strips))
+          (let ((pool (assq frame rounded-ui--strip-pools)))
+            (while (> (length (cdr pool)) rounded-ui-window-prewarm-count)
+              (rounded-ui--delete-strip (pop (cdr pool))))))))))
+
+(defun rounded-ui--window-sync ()
+  "Synchronize window outlines with the current frames and popup bounds.
+Reuse strips from closed windows on the same parent frame.
+When the mode is disabled, discard all active and pooled strips."
+  (when rounded-ui--window-timer
+    (cancel-timer rounded-ui--window-timer)
+    (setq rounded-ui--window-timer nil))
+
+  (setq rounded-ui--popup-bounds
+        (and rounded-ui-window-mode (rounded-ui--visible-popups)))
+  (let ((frame-inhibit-implied-resize t) retired
+        (parents (and rounded-ui-window-mode
+                      (cl-loop for f in (frame-list)
+                               when (and (not (frame-parent f))
+                                         (not (eq (frame-parameter
+                                                   f 'minibuffer) 'only))
+                                         (rounded-ui--svg-supported-p f))
+                               collect f))))
+    (maphash
+     (lambda (w strips)
+       (unless (and (window-live-p w) (memq (window-frame w) parents))
+         (remhash w rounded-ui--window-strips-table)
+         (let* ((strip (seq-find #'frame-live-p strips))
+                (parent (and strip (frame-parent strip))))
+           (if (memq parent parents)
+               (push strips (alist-get parent retired))
+             (mapc #'rounded-ui--delete-strip strips)))))
+     rounded-ui--window-strips-table)
+    (dolist (frame parents)
+      (rounded-ui--sync-frame-windows frame
+                                      (nreverse (alist-get frame retired)))))
+
+  (setq rounded-ui--window-frames
+        (cl-delete-if-not (lambda (entry) (frame-live-p (car entry)))
+                          rounded-ui--window-frames))
+  (rounded-ui--sync-pools)
+
+  ;; PGTK can leave stale border and scroll bar colors on popups
+  ;; created before the strips.  Repaint only when such a popup opens.
+  (dolist (entry rounded-ui--existing-popups)
+    (let ((frame (car entry)))
+      (if (and rounded-ui-window-mode (frame-live-p frame))
+          (let ((w (rounded-ui--popup-window frame)))
+            (when (and w (not (cdr entry)) (gethash w rounded-ui--windows))
+              (redraw-frame frame))
+            (setcdr entry w))
+        (setq rounded-ui--existing-popups
+              (delq entry rounded-ui--existing-popups))))))
+
+(defun rounded-ui--window-schedule (&optional frame &rest _)
+  "Schedule one deferred outline update for a change on FRAME.
+Ignore live child frames and coalesce changes while an update is pending."
+  ;; Creating frames inside redisplay can trigger another window change.
+  (when (and rounded-ui-window-mode (not rounded-ui--window-timer)
+             (or (not (framep frame))
+                 (if (frame-live-p frame) (not (frame-parent frame))
+                   (assq frame rounded-ui--window-frames))))
+    (setq rounded-ui--window-timer
+          (run-at-time 0 nil #'rounded-ui--window-sync))))
+
+(defun rounded-ui--watch-popups (w)
+  "Check for changes to popup bounds before redisplaying window W.
+Schedule an outline update if the bounds have changed."
+  (when (and (not rounded-ui--window-timer)
+             (or (eq w (selected-window))
+                 (rounded-ui--popup-window (window-frame w)))
+             (not (equal rounded-ui--popup-bounds
+                         (rounded-ui--visible-popups))))
+    (rounded-ui--window-schedule)))
+
+(defun rounded-ui--tab-selected (&rest _)
+  "Update outlines before the newly selected tab is redisplayed."
+  ;; The restored configuration is ready, but its first redisplay has
+  ;; not happened yet.  Do not leave the previous tab's strips on screen.
+  (let ((inhibit-redisplay t))
+    (rounded-ui--window-sync)))
+
+(provide 'rounded-ui-window)
+;;; rounded-ui-window.el ends here

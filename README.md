@@ -215,12 +215,24 @@ background. Set its foreground to override the blend. The background of
 - **Popup placement.** Stacked popups can overlap near the top of the parent
   frame if they exceed its height. Borders near frame edges may be clipped.
 
+## Source files
+
+Load `rounded-ui` to use either mode. If you install the package manually,
+keep all four files together in a directory on your `load-path`.
+
+| File | Responsibility |
+| --- | --- |
+| [rounded-ui.el](rounded-ui.el) | Global modes, minibuffers and popups |
+| [rounded-ui-render.el](rounded-ui-render.el) | SVG borders and margins |
+| [rounded-ui-tab.el](rounded-ui-tab.el) | Tab sizing and decoration |
+| [rounded-ui-window.el](rounded-ui-window.el) | Outlines and frame reuse |
+
 ## Running the tests
 
 From the repository root, start graphical Emacs with the test suite loaded.
 
 ```sh
-emacs -Q -L . -l rounded-ui-test.el
+emacs -Q -L . -L test -l rounded-ui-test -l rounded-ui-window-test
 ```
 
 Run `M-x ert RET ^rounded-ui- RET`. The tests send keystrokes to the

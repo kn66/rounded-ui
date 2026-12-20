@@ -102,8 +102,9 @@
 (ert-deftest rounded-ui-minibuffer-sides-use-row-backgrounds ()
   "Paint both minibuffer margins with the border color at either offset."
   (dolist (shift '(0 8))
-    (let* ((side (rounded-ui--row 200 12 22 22 "#333" "#fff" "#fff"
-                                  13 nil nil shift))
+    (let* ((geometry (make-rounded-ui--geometry
+                      :padding 12 :color "#333" :shift shift))
+           (side (rounded-ui--row geometry 'side))
            (strips
             (cl-loop for i below (length side)
                      for (area glyph) = (get-text-property i 'display side)
@@ -118,9 +119,12 @@
   "Keep candidate text decorations off both popup edges."
   (skip-unless (rounded-ui-test--svg-display-p))
 
-  (let ((rounded-ui-radius 8))
-    (dolist (y '(0 18))
-      (let* ((row (rounded-ui--row 200 10 9 y "#333" "#fff" "#eee" 0 t t))
+  (let ((geometry (make-rounded-ui--geometry
+                   :body-width 200 :padding 10 :edge-height 9 :radius 8
+                   :color "#333" :background "#fff" :outer-background "#eee"
+                   :inset 0 :popup t)))
+    (dolist (part '(top bottom))
+      (let* ((row (rounded-ui--row geometry part))
              (face (get-text-property (1- (length row)) 'face row)))
         (dolist (attribute '(:underline :strike-through :overline))
           (should (plist-member face attribute))
@@ -132,9 +136,9 @@
   "Accept minibuffer input in place and restore margins and fringes."
   (skip-unless (rounded-ui-test--svg-display-p))
 
-  (let* ((w (minibuffer-window))
-         (m (window-margins w))
-         (f (window-fringes w))
+  (let* ((window (minibuffer-window))
+         (margins (window-margins window))
+         (fringes (window-fringes window))
          (frames (frame-list)) seen)
     (unwind-protect
         (progn
@@ -148,18 +152,18 @@
                          0.1 nil
                          (lambda ()
                            (setq seen
-                                 (and (eq w (active-minibuffer-window))
+                                 (and (eq window (active-minibuffer-window))
                                       (equal frames (frame-list))
-                                      (>= (window-body-height w) 3)
-                                      (gethash w rounded-ui--windows)))
+                                      (>= (window-body-height window) 3)
+                                      (gethash window rounded-ui--windows)))
                            (setq unread-command-events
                                  (list ?b ?c 13)))))
                     (read-from-minibuffer "M-x " "a"))))
 
           (should seen)
-          (should-not (gethash w rounded-ui--windows))
-          (should (equal m (window-margins w)))
-          (should (equal f (window-fringes w))))
+          (should-not (gethash window rounded-ui--windows))
+          (should (equal margins (window-margins window)))
+          (should (equal fringes (window-fringes window))))
       (rounded-ui-mode -1))))
 
 (defun rounded-ui-test--check-row-margins (rows)
@@ -182,14 +186,14 @@
 
           (minibuffer-with-setup-hook
               (lambda ()
-                (let ((ov (make-overlay (point-max) (point-max))))
-                  (overlay-put ov 'before-string text)
+                (let ((overlay (make-overlay (point-max) (point-max))))
+                  (overlay-put overlay 'before-string text)
                   (run-at-time
                    0.15 nil
                    (lambda ()
-                     (setq displayed (overlay-get ov 'before-string))
+                     (setq displayed (overlay-get overlay 'before-string))
                      (rounded-ui-mode -1)
-                     (setq restored (overlay-get ov 'before-string)
+                     (setq restored (overlay-get overlay 'before-string)
                            unread-command-events '(13))))))
             (read-from-minibuffer "Command: "))
 
@@ -205,6 +209,8 @@
                           (flatten-tree
                            (get-text-property 2 'display (nth 3 rows)))))))
       (rounded-ui-mode -1))))
+
+;;;; Icomplete and Fido
 
 (ert-deftest rounded-ui-restores-prospects-height ()
   "Restore the local Icomplete candidate limit when disabling the mode."
@@ -249,11 +255,11 @@
                 (run-at-time
                  0.35 nil
                  (lambda ()
-                   (let ((w (active-minibuffer-window)))
+                   (let ((window (active-minibuffer-window)))
                      (setq before (overlay-get icomplete-overlay 'before-string)
                            after (overlay-get icomplete-overlay 'after-string)
-                           fits (<= (cdr (window-text-pixel-size w))
-                                    (window-body-height w t))
+                           fits (<= (cdr (window-text-pixel-size window))
+                                    (window-body-height window t))
                            unread-command-events '(13))))))
             (completing-read "Choose: " choices nil t "item-"))
 
@@ -277,7 +283,7 @@
 
   (let ((resize-mini-windows t)
         (max-mini-window-height 9)
-        (w (minibuffer-window))
+        (window (minibuffer-window))
         (choices (list "test-01"
                        (concat "test-02" (make-string (frame-width) ?x))
                        (propertize "test-03" 'face '(:height 1.5))))
@@ -292,16 +298,16 @@
                 (run-at-time
                  0.25 nil
                  (lambda ()
-                   (setq full-pixels (cdr (window-text-pixel-size w))
-                         initial (window-body-height w t)
+                   (setq full-pixels (cdr (window-text-pixel-size window))
+                         initial (window-body-height window t)
                          unread-command-events '(?0 ?1))))
 
                 (run-at-time
                  0.55 nil
                  (lambda ()
-                   (setq filtered-pixels (cdr (window-text-pixel-size w))
+                   (setq filtered-pixels (cdr (window-text-pixel-size window))
                          narrowed (overlay-get icomplete-overlay 'after-string)
-                         height (window-body-height w t)
+                         height (window-body-height window t)
                          unread-command-events '(13)))))
             (completing-read "Test: " choices nil t "test-"))
 
@@ -320,7 +326,7 @@
 
   (let* ((max-mini-window-height 7)
          (resize-mini-windows 'grow-only)
-         (w (minibuffer-window))
+         (window (minibuffer-window))
          (suffix (make-string (+ 8 (frame-width)) ?x))
          (long (concat "4" (make-string (* 10 (frame-width)) ?x)))
          (choices (list (concat "1" suffix) (concat "2" suffix)
@@ -336,7 +342,7 @@
                 (run-at-time
                  0.25 nil
                  (lambda ()
-                   (setq initial (window-body-height w t)
+                   (setq initial (window-body-height window t)
                          first (overlay-get icomplete-overlay 'after-string)
                          unread-command-events '(?\C-n ?\C-n ?\C-n))))
 
@@ -344,8 +350,8 @@
                  0.55 nil
                  (lambda ()
                    (setq displayed (overlay-get icomplete-overlay 'after-string)
-                         height (window-body-height w t)
-                         pixels (cdr (window-text-pixel-size w))
+                         height (window-body-height window t)
+                         pixels (cdr (window-text-pixel-size window))
                          unread-command-events '(13)))))
             (setq result (completing-read "Choose: " choices nil t)))
 
@@ -359,7 +365,9 @@
       (fido-vertical-mode -1)
       (fido-mode -1))))
 
-;;; Popup sizing and redisplay
+;;; Popups
+
+;;;; Sizing and redisplay
 
 (cl-defmacro rounded-ui-test--with-popup
     ((frame window width height &rest parameters) &rest body)
@@ -385,30 +393,30 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
   "Grow a full popup for its borders and restore its size on disable."
   (skip-unless (rounded-ui-test--svg-display-p))
 
-  (rounded-ui-test--with-popup (frame w 30 3)
+  (rounded-ui-test--with-popup (frame window 30 3)
     (setq-local mode-line-format nil)
     (setq-local truncate-lines t)
     (insert "First\nSecond\nThird")
     (goto-char 1)
-    (set-window-buffer w (current-buffer))
+    (set-window-buffer window (current-buffer))
     (redisplay t)
 
     (let ((window-min-height 1))
       (set-frame-size frame (frame-text-width frame)
                       (* 3 (frame-char-height frame)) t))
 
-    (let ((m (window-margins w))
-          (f (window-fringes w))
+    (let ((margins (window-margins window))
+          (fringes (window-fringes window))
           (size (rounded-ui--size frame)))
       (rounded-ui-mode 1)
       (redisplay t)
 
       (should (= (car size) (frame-text-width frame)))
-      (let ((extra (- (window-body-height w t)
+      (let ((extra (- (window-body-height window t)
                       (* 3 (frame-char-height frame)))))
         (should (= extra 8)))
 
-      (let ((edges (window-inside-pixel-edges w))
+      (let ((edges (window-inside-pixel-edges window))
             (frame-size (rounded-ui--size frame))
             (origin (frame-position frame)))
         (dolist (rounded-ui-child-radius '(3 6 8))
@@ -416,27 +424,27 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (redisplay t)
           (should (equal frame-size (rounded-ui--size frame)))
           (should (equal origin (frame-position frame)))
-          (should (equal edges (window-inside-pixel-edges w)))))
+          (should (equal edges (window-inside-pixel-edges window)))))
       (should (equal (buffer-string) "First\nSecond\nThird"))
-      (should (gethash w rounded-ui--windows))
+      (should (gethash window rounded-ui--windows))
 
       (rounded-ui-mode -1)
       (should-not (car (overlay-lists)))
       (should-not (cdr (overlay-lists)))
       (should (equal size (rounded-ui--size frame)))
-      (should (equal m (window-margins w)))
-      (should (equal f (window-fringes w))))))
+      (should (equal margins (window-margins window)))
+      (should (equal fringes (window-fringes window))))))
 
 (ert-deftest rounded-ui-reopen-popup ()
   "Redraw both sides of a reopened popup as its line prefix changes."
   (skip-unless (rounded-ui-test--svg-display-p))
 
   (rounded-ui-test--with-popup
-      (frame w 30 4 (vertical-scroll-bars . nil))
+      (frame window 30 4 (vertical-scroll-bars . nil))
     (setq-local mode-line-format nil)
     (insert "First\nSecond\nThird\n")
     (goto-char 1)
-    (set-window-buffer w (current-buffer))
+    (set-window-buffer window (current-buffer))
 
     (rounded-ui-mode 1)
     (redisplay t)
@@ -453,102 +461,102 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (make-frame-visible frame)
       (redisplay t)
 
-      (should (cl-some (lambda (ov) (overlay-get ov 'after-string))
+      (should (cl-some (lambda (overlay) (overlay-get overlay 'after-string))
                        (overlays-in (point-max) (point-max))))
       (forward-line 1)
-      (let* ((xy (posn-x-y (posn-at-point (point) w)))
+      (let* ((xy (posn-x-y (posn-at-point (point) window)))
              (y (cdr xy)))
         (should (eq (> (car xy) 0) (= i 1)))
-        (should (posn-image (posn-at-x-y 1 y w t)))
+        (should (posn-image (posn-at-x-y 1 y window t)))
         (should (posn-image
                  (posn-at-x-y
-                  (1- (window-pixel-width w)) y w t)))))))
+                  (1- (window-pixel-width window)) y window t)))))))
 
 (ert-deftest rounded-ui-preserves-popup-fringes ()
   "Preserve popup width, fringe widths and the existing fringe marker."
   (skip-unless (rounded-ui-test--svg-display-p))
 
-  (rounded-ui-test--with-popup (frame w 30 4)
+  (rounded-ui-test--with-popup (frame window 30 4)
     (setq-local mode-line-format nil)
     (insert "First\nSecond\nThird\nFourth")
     (put-text-property 1 2 'display
                        '(right-fringe right-triangle highlight))
     (goto-char 1)
-    (set-window-buffer w (current-buffer))
-    (set-window-fringes w 4 7 t t)
+    (set-window-buffer window (current-buffer))
+    (set-window-fringes window 4 7 t t)
     (redisplay t)
 
-    (let ((original (window-fringes w))
+    (let ((original (window-fringes window))
           (width (frame-pixel-width frame)))
       (rounded-ui-mode 1)
       (redisplay t)
 
-      (should (= (car (window-fringes w)) 4))
-      (should (= (cadr (window-fringes w)) 7))
-      (should (nth 3 (window-fringes w)))
-      (should (equal (get-char-property 1 'display w)
+      (should (= (car (window-fringes window)) 4))
+      (should (= (cadr (window-fringes window)) 7))
+      (should (nth 3 (window-fringes window)))
+      (should (equal (get-char-property 1 'display window)
                      '(right-fringe right-triangle highlight)))
       (should (= (frame-pixel-width frame) width))
 
       (rounded-ui-mode -1)
-      (should (equal original (window-fringes w))))))
+      (should (equal original (window-fringes window))))))
 
 (ert-deftest rounded-ui-fixed-bottom-for-exact-fit-help ()
   "Reserve a four-pixel footer when help text fills the popup exactly."
   (skip-unless (rounded-ui-test--svg-display-p))
 
-  (rounded-ui-test--with-popup (frame w 56 10)
+  (rounded-ui-test--with-popup (frame window 56 10)
     (setq-local mode-line-format nil truncate-lines nil word-wrap t)
     (insert (make-string 9 ?\n)
             (propertize "See the manual." 'face 'link))
     (goto-char 1)
-    (set-window-buffer w (current-buffer))
+    (set-window-buffer window (current-buffer))
     (redisplay t)
 
     (rounded-ui-mode 1)
     (redisplay t)
 
-    (should (= (window-mode-line-height w) 4))
-    (should (= (window-body-height w t)
+    (should (= (window-mode-line-height window) 4))
+    (should (= (window-body-height window t)
                (+ (* 10 (frame-char-height frame)) 4)))
 
     (rounded-ui-mode -1)
-    (should-not (window-parameter w 'mode-line-format))))
+    (should-not (window-parameter window 'mode-line-format))))
 
 (ert-deftest rounded-ui-fixed-popup-bottom ()
   "Keep the popup footer and window height stable while scrolling."
   (skip-unless (rounded-ui-test--svg-display-p))
 
-  (rounded-ui-test--with-popup (frame w 32 8)
+  (rounded-ui-test--with-popup (frame window 32 8)
     (setq-local mode-line-format nil)
     (dotimes (n 30) (insert (format "Line %d\n" n)))
     (goto-char 1)
-    (set-window-buffer w (current-buffer))
+    (set-window-buffer window (current-buffer))
     (redisplay t)
 
-    (let ((height (window-pixel-height w)))
+    (let ((height (window-pixel-height window)))
       (rounded-ui-mode 1)
       (redisplay t)
 
-      (let ((line (window-parameter w 'mode-line-format)))
+      (let ((line (window-parameter window 'mode-line-format)))
         (should line)
-        (should (= (window-mode-line-height w) 4))
+        (should (= (window-mode-line-height window) 4))
 
         (forward-line 27)
-        (set-window-point w (point))
-        (set-window-start w (point))
+        (set-window-point window (point))
+        (set-window-start window (point))
         (redisplay t)
 
-        (should (> (window-start w) 1))
-        (should (eq line (window-parameter w 'mode-line-format)))
-        (should (= height (window-pixel-height w)))
-        (should (cl-some (lambda (ov) (overlay-get ov 'after-string))
+        (should (> (window-start window) 1))
+        (should (eq line (window-parameter window 'mode-line-format)))
+        (should (= height (window-pixel-height window)))
+        (should (cl-some (lambda (overlay) (overlay-get overlay 'after-string))
                          (overlays-in (point-max) (point-max)))))
 
       (rounded-ui-mode -1)
-      (should-not (window-parameter w 'mode-line-format)))))
+      (should-not (window-parameter window 'mode-line-format)))))
 
-;;; Popup placement
+;;;; Placement
 
 (defun rounded-ui-test--popup-pair (layout)
   "Check LAYOUT above the minibuffer and restore both popup positions.
@@ -573,22 +581,22 @@ equal heights or `bottom' for bottom-aligned popups of different heights."
                           (x (if (and beside (zerop i))
                                  (+ 20 (* 20 (frame-char-width)))
                                20))
-                          (f
+                          (frame
                            (make-frame `((parent-frame . ,parent)
                                          (top . ,top)
                                          (left . ,x) (width . 20)
                                          (height . ,(if tall 6 3))
                                          (minibuffer . nil)
                                          (no-accept-focus . t))))
-                          (b (generate-new-buffer " *rounded-test*")))
-                     (push f frames)
-                     (push b buffers)
-                     (with-current-buffer b
+                          (buffer (generate-new-buffer " *rounded-test*")))
+                     (push frame frames)
+                     (push buffer buffers)
+                     (with-current-buffer buffer
                        (setq-local mode-line-format nil)
                        (insert "First\nSecond\nThird")
                        (when tall (insert "\nFourth\nFifth\nSixth"))
                        (goto-char 1))
-                     (set-window-buffer (frame-root-window f) b)))
+                     (set-window-buffer (frame-root-window frame) buffer)))
 
                  (let ((left (car frames)) (right (cadr frames)))
                    (set-frame-position left 20
@@ -605,9 +613,9 @@ equal heights or `bottom' for bottom-aligned popups of different heights."
                  (rounded-ui-mode 1)
                  (when (eq layout 'bottom)
                    (setq initial-bottoms
-                         (mapcar (lambda (f)
-                                   (+ (cdr (frame-position f))
-                                      (frame-pixel-height f)))
+                         (mapcar (lambda (frame)
+                                   (+ (cdr (frame-position frame))
+                                      (frame-pixel-height frame)))
                                  frames)))))
 
               (run-at-time
@@ -616,11 +624,12 @@ equal heights or `bottom' for bottom-aligned popups of different heights."
                  (setq gap (- (car (frame-position (cadr frames)))
                               (car (frame-position (car frames)))
                               (frame-pixel-width (car frames))))
-                 (setq edges (mapcar (lambda (f)
-                                       (let ((y (cdr (frame-position f))))
-                                         (cons y
-                                               (+ y (frame-pixel-height f)))))
-                                     frames))
+                 (setq edges
+                       (mapcar (lambda (frame)
+                                 (let ((top (cdr (frame-position frame))))
+                                   (cons top
+                                         (+ top (frame-pixel-height frame)))))
+                               frames))
 
                  (rounded-ui-mode -1)
                  (setq restored (mapcar #'frame-position frames)
@@ -719,7 +728,7 @@ equal heights or `bottom' for bottom-aligned popups of different heights."
       (insert (make-string 7 ?\n) "abc")
       (redisplay t)
 
-      (let* ((w (selected-window))
+      (let* ((window (selected-window))
              row
              (child (make-frame `((parent-frame . ,(selected-frame))
                                   (no-accept-focus . t) (minibuffer . nil)
@@ -733,8 +742,9 @@ equal heights or `bottom' for bottom-aligned popups of different heights."
               (set-window-buffer (frame-root-window child) (current-buffer))
               (redisplay t)
 
-              (setq row (+ (cadr (window-inside-pixel-edges w))
-                           (cdr (posn-x-y (posn-at-point (window-point w) w)))))
+              (let ((position (posn-at-point (window-point window) window)))
+                (setq row (+ (cadr (window-inside-pixel-edges window))
+                             (cdr (posn-x-y position)))))
               (set-frame-position child 0 (- row (frame-pixel-height child)))
 
               (let ((origin (frame-position child)))

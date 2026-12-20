@@ -42,8 +42,8 @@ Exclude outline strips, minibuffers and frames with split windows."
   (when (and (frame-parent frame)
              (not (frame-parameter frame 'rounded-ui-strip))
              (eq t (frame-visible-p frame)))
-    (let ((w (frame-root-window frame)))
-      (and (window-live-p w) (not (window-minibuffer-p w)) w))))
+    (let ((window (frame-root-window frame)))
+      (and (window-live-p window) (not (window-minibuffer-p window)) window))))
 
 (defun rounded-ui--svg-supported-p (&optional frame)
   "Return non-nil if FRAME can display SVG images.
@@ -57,7 +57,17 @@ Return COLOR unchanged if Emacs cannot resolve it."
       (apply #'format "#%02x%02x%02x" (mapcar (lambda (v) (ash v -8)) rgb))
     color))
 
-;;; Border images and margin strings
+;;; Border rendering
+
+(cl-defstruct rounded-ui--geometry
+  "Pixel dimensions and colors used to draw a window border.
+Padding is the width of each margin.  Shift aligns the left border
+with the character grid.  Trim removes pixels from the top edge to
+compensate for a divider above the minibuffer."
+  body-width padding line-height color background outer-background
+  inset edge-height popup (shift 0) (trim 0) radius window-width)
+
+;;;; Dimensions
 
 (defun rounded-ui--radius (height)
   "Return the minibuffer corner radius for line HEIGHT, both in pixels."
@@ -67,39 +77,67 @@ Return COLOR unchanged if Emacs cannot resolve it."
   "Return horizontal padding for line HEIGHT and corner RADIUS in pixels."
   (max (1+ radius) (or rounded-ui-padding (round (* 0.55 height)))))
 
-(defun rounded-ui--tile (width height x y w h color bg outer inset cap
-                               &optional popup)
-  "Return an SVG image of a tile from a WIDTH by HEIGHT pixel outline.
-X and Y locate the tile's top left corner.  W and H give its pixel size.
-Use COLOR for the stroke, BG for the interior and OUTER for the exterior.
-INSET moves the horizontal edges inward by that many pixels.
-When CAP is t and INSET is positive, mask the background.  A CAP of
-`compact' keeps the fill.  POPUP allows different corner radii per axis."
-  (let* ((mask (and (eq cap t) (> inset 0)))
-         (radius (min rounded-ui-radius (- h inset 1)))
-         (svg (svg-create w h :viewBox (format "%d %d %d %d" x y w h))))
-    (unless mask (svg-rectangle svg x y w h :fill outer))
-    (svg-rectangle svg 0.5 (+ inset 0.5) (1- width)
-                   (- height (* inset 2) 1)
-                   :rx (if popup rounded-ui-radius radius)
-                   :ry (if popup (min rounded-ui-radius (- h 0.5)) radius)
-                   :fill (if mask "none" bg) :stroke color :stroke-width 1)
-    (svg-image svg :ascent (if (and cap (not mask)) 100 'center)
+(defun rounded-ui--row-height (geometry part)
+  "Return the height in pixels of PART of the border in GEOMETRY."
+  (pcase-exhaustive part
+    ('top (- (rounded-ui--geometry-edge-height geometry)
+             (rounded-ui--geometry-trim geometry)))
+    ('side (rounded-ui--geometry-line-height geometry))
+    ((or 'bottom 'footer) (rounded-ui--geometry-edge-height geometry))))
+
+;;;; SVG tiles
+
+(defun rounded-ui--masked-edge-p (geometry part)
+  "Return non-nil if PART uses a transparent inset in GEOMETRY."
+  (and (> (rounded-ui--geometry-inset geometry) 0)
+       (or (eq part 'bottom)
+           (and (eq part 'top) (zerop (rounded-ui--geometry-trim geometry))))))
+
+(defun rounded-ui--tile (geometry part x width)
+  "Render WIDTH pixels starting at X in PART of the border in GEOMETRY.
+The SVG has three rows.  The footer spans the full window width."
+  (pcase-let* (((cl-struct rounded-ui--geometry
+                           body-width padding color background outer-background
+                           radius popup trim inset window-width)
+                geometry)
+               (height (rounded-ui--row-height geometry part))
+               (y (pcase part ('top 0) ('side height) (_ (* 2 height))))
+               (outline-width (if (eq part 'footer) window-width
+                                (+ body-width (* 2 padding))))
+               (offset (if (eq part 'top) (- inset trim) inset))
+               (mask (rounded-ui--masked-edge-p geometry part))
+               (corner (min radius (- height offset 1)))
+               (view (format "%d %d %d %d" x y width height))
+               (svg (svg-create width height :viewBox view)))
+    (unless mask
+      (svg-rectangle svg x y width height :fill outer-background))
+    (svg-rectangle svg 0.5 (+ offset 0.5) (1- outline-width)
+                   (- (* 3 height) (* offset 2) 1)
+                   :rx (if popup radius corner)
+                   :ry (if popup (min radius (- height 0.5)) corner)
+                   :fill (if mask "none" background)
+                   :stroke color :stroke-width 1)
+    (svg-image svg :ascent (if (or mask (eq part 'side)) 'center 100)
                :mask (and mask 'heuristic) :scale 1)))
+
+;;;; Margin glyphs
 
 (defun rounded-ui--margin (area image)
   "Return a space that displays IMAGE in margin AREA."
   (propertize " " 'display (list (list 'margin area) image)))
 
-(defun rounded-ui--rule (body h y color inset)
-  "Return a one-pixel rule of width BODY and color COLOR in a row H pixels tall.
-Offset the rule by INSET pixels from the top if Y is zero, else the bottom."
-  (let* ((s (svg-create body 1))
-         (rise (- (/ (1- h) 2) (if (zerop y) inset (- h 1 inset)))))
-    (svg-rectangle s 0 0 body 1 :fill color)
+(defun rounded-ui--rule (geometry part)
+  "Draw a one-pixel horizontal rule inside the inset of PART in GEOMETRY."
+  (pcase-let* (((cl-struct rounded-ui--geometry
+                           body-width edge-height inset color)
+                geometry)
+               (svg (svg-create body-width 1))
+               (offset (if (eq part 'top) inset (- edge-height 1 inset)))
+               (rise (- (/ (1- edge-height) 2) offset)))
+    (svg-rectangle svg 0 0 body-width 1 :fill color)
     (propertize " " 'display
-                (list (list 'raise (/ (float rise) h))
-                      (svg-image s :ascent 'center :scale 1)))))
+                (list (list 'raise (/ (float rise) edge-height))
+                      (svg-image svg :ascent 'center :scale 1)))))
 
 (define-fringe-bitmap 'rounded-ui-top [#xffff] 1 16 'top)
 (define-fringe-bitmap 'rounded-ui-bottom [#xffff] 1 16 'bottom)
@@ -111,8 +149,8 @@ Offset the rule by INSET pixels from the top if Y is zero, else the bottom."
                       (propertize " " 'face
                                   (list :height 1 :background color))))
 
-(defun rounded-ui--sides (left right color shift)
-  "Return one-pixel borders of COLOR in margins LEFT and RIGHT pixels wide.
+(defun rounded-ui--sides (padding color shift)
+  "Return one-pixel borders of COLOR in margins of PADDING pixels each.
 SHIFT adds space before the left border, in pixels."
   ;; An extending face (e.g. org-block-end-line) can spread the last
   ;; glyph's background across the remaining margin.  Fill it explicitly.
@@ -124,42 +162,44 @@ SHIFT adds space before the left border, in pixels."
     (concat (if (> shift 0)
                 (space 'left-margin shift)
               (rounded-ui--side 'left-margin color))
-            (space 'right-margin (1- right))
+            (space 'right-margin (1- padding))
             (when (> shift 0) (rounded-ui--side 'left-margin color))
-            (space 'left-margin (1- left))
+            (space 'left-margin (1- padding))
             (rounded-ui--side 'right-margin color))))
 
-(defun rounded-ui--row (body pad h y color bg outer inset
-                             &optional cap popup shift)
-  "Return a display string for one row of the outline at pixel offset Y.
-BODY is the text width, PAD the padding on each side and H the row height,
-all in pixels.  SHIFT offsets the left edge to align with column margins.
-CAP selects a top or bottom edge instead of a body row.  For COLOR, BG,
-OUTER, INSET, CAP and POPUP, see `rounded-ui--tile'."
-  (let ((shift (or shift 0)))
-    (if (and (not cap) (not popup))
-        (rounded-ui--sides pad pad color shift)
-      (cl-flet ((tile (x w)
-                  (rounded-ui--tile (+ body pad pad) (* 3 h) x y w h
-                                    color bg outer inset cap popup)))
-        (concat (rounded-ui--margin 'left-margin (tile (- shift) (+ shift pad)))
-                (rounded-ui--margin 'right-margin (tile (+ pad body) pad))
-                (when (and popup cap)
-                  (let ((bitmap (if (zerop y) 'rounded-ui-top
-                                  'rounded-ui-bottom)))
-                    (concat (propertize " " 'display
-                                        (list 'left-fringe bitmap
-                                              'rounded-ui-border))
-                            (propertize " " 'display
-                                        (list 'right-fringe bitmap
-                                              'rounded-ui-border)))))
-                (when cap
-                  (if (and (eq cap t) (> inset 0))
-                      (rounded-ui--rule body h y color inset)
-                    ;; Candidates can pass their faces to overlay strings.
-                    (propertize " " 'display (tile pad body)
-                                'face '(:underline nil :strike-through nil
-                                                   :overline nil)))))))))
+(defun rounded-ui--popup-fringes (part)
+  "Extend the top or bottom edge given by PART across both popup fringes."
+  (let ((bitmap (if (eq part 'top) 'rounded-ui-top 'rounded-ui-bottom)))
+    (concat (propertize " " 'display
+                        (list 'left-fringe bitmap 'rounded-ui-border))
+            (propertize " " 'display
+                        (list 'right-fringe bitmap 'rounded-ui-border)))))
+
+;;;; Row assembly
+
+(defun rounded-ui--row (geometry part)
+  "Return the display string for PART of the border in GEOMETRY.
+PART is `top', `side' or `bottom'."
+  (pcase-let* (((cl-struct rounded-ui--geometry
+                           body-width padding color popup shift)
+                geometry)
+               (side (eq part 'side)))
+    (if (and side (not popup))
+        (rounded-ui--sides padding color shift)
+      (cl-flet ((tile (x width) (rounded-ui--tile geometry part x width)))
+        (concat
+         (rounded-ui--margin 'left-margin (tile (- shift) (+ shift padding)))
+         (rounded-ui--margin 'right-margin
+                             (tile (+ padding body-width) padding))
+         (when (and popup (not side))
+           (rounded-ui--popup-fringes part))
+         (unless side
+           (if (rounded-ui--masked-edge-p geometry part)
+               (rounded-ui--rule geometry part)
+             ;; Candidates can pass their faces to overlay strings.
+             (propertize " " 'display (tile padding body-width)
+                         'face '(:underline nil :strike-through nil
+                                    :overline nil)))))))))
 
 (provide 'rounded-ui-render)
 ;;; rounded-ui-render.el ends here

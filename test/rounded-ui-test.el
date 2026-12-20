@@ -324,7 +324,8 @@
   (skip-unless (and (rounded-ui-test--svg-display-p)
                     (> (frame-height) 26)))
 
-  (let* ((max-mini-window-height 7)
+  (let* ((minibuffer-history nil)
+         (max-mini-window-height 7)
          (resize-mini-windows 'grow-only)
          (window (minibuffer-window))
          (suffix (make-string (+ 8 (frame-width)) ?x))
@@ -339,9 +340,11 @@
 
           (minibuffer-with-setup-hook
               (lambda ()
+                (window-resize window (- 1 (window-total-height window)))
                 (run-at-time
                  0.25 nil
                  (lambda ()
+                   (redisplay t)
                    (setq initial (window-body-height window t)
                          first (overlay-get icomplete-overlay 'after-string)
                          unread-command-events '(?\C-n ?\C-n ?\C-n))))

@@ -87,6 +87,14 @@ remains, shorten its display text.  LINES may be modified in place."
       lines)
      (t (nbutlast lines)))))
 
+(defun rounded-ui--candidate-rows (lines side)
+  "Join candidate LINES with SIDE and use SIDE as the wrap prefix."
+  (let ((text (string-join lines side)))
+    (unless (or (string-empty-p text) (string-suffix-p "\n" text))
+      (setq text (concat text "\n")))
+    (put-text-property 0 (length text) 'wrap-prefix side text)
+    text))
+
 (defun rounded-ui--decorate-list (window state candidates side bottom)
   "Fit the list in WINDOW and record its overlay edit in STATE.
 CANDIDATES is the pair returned by `rounded-ui--candidates'.  Add SIDE to
@@ -105,10 +113,7 @@ overflows its allotted height, trim candidates around the selection."
                (gap nil))
     (cl-letf (((overlay-get overlay property)))
       (cl-loop
-       do (setq prefix (string-join lines side))
-          (unless (or (string-empty-p prefix) (string-suffix-p "\n" prefix))
-            (setq prefix (concat prefix "\n")))
-          (put-text-property 0 (length prefix) 'wrap-prefix side prefix)
+       do (setq prefix (rounded-ui--candidate-rows lines side))
           (overlay-put overlay property (concat prefix bottom))
           (setq gap (- target-height (cdr (window-text-pixel-size window))
                        line-height))
@@ -354,13 +359,26 @@ using individual overlays in the minibuffer and on prefixed text."
     (when (< (1+ start) end)
       (rounded-ui--put window state (1+ start) 'line-prefix side end))))
 
+(defun rounded-ui--bottom-string (window side bottom footer)
+  "Return the text after the last line of WINDOW.
+With a fixed FOOTER, extend SIDE down to it.  Otherwise append BOTTOM."
+  (let ((after-newline (and (bolp) (not (bobp)))))
+    (cond
+     (footer
+      (concat (unless after-newline "\n")
+              (string-join (make-list (window-body-height window)
+                                      (concat side "\n")))))
+     ((and after-newline (not (window-minibuffer-p window))) bottom)
+     (t (concat (propertize " " 'cursor t) "\n" bottom)))))
+
 (defun rounded-ui--draw (window state geometry fixed candidates)
   "Replace the border overlays in WINDOW using STATE and GEOMETRY.
 FIXED requests a mode line footer for a popup.  CANDIDATES is the
 overlay and property returned by `rounded-ui--candidates', or nil."
   (rounded-ui--clear state)
-  (pcase-let ((`(,top ,side ,bottom)
-               (rounded-ui--border-rows window state geometry fixed)))
+  (pcase-let* ((`(,top ,side ,bottom)
+                (rounded-ui--border-rows window state geometry fixed))
+               (footer (rounded-ui--state-footer state)))
     (save-excursion
       (goto-char (window-start window))
       (if (eq (cdr candidates) 'after-string)
@@ -370,8 +388,7 @@ overlay and property returned by `rounded-ui--candidates', or nil."
                                       (overlay-get overlay 'before-string))))
         (rounded-ui--put window state (point) 'before-string top))
 
-      (when (and (rounded-ui--state-footer state)
-                 (not truncate-lines) (not wrap-prefix))
+      (when (and footer (not truncate-lines) (not wrap-prefix))
         (rounded-ui--put window state (point) 'wrap-prefix side (point-max)))
 
       (let ((start (point)))
@@ -382,17 +399,9 @@ overlay and property returned by `rounded-ui--candidates', or nil."
       (cond
        (candidates
         (rounded-ui--decorate-list window state candidates side bottom))
-       ((and (eobp) (rounded-ui--state-footer state))
-        (let ((rows (make-list (window-body-height window) (concat side "\n"))))
-          (rounded-ui--put window state (point) 'after-string
-                           (concat (unless (and (bolp) (not (bobp))) "\n")
-                                   (string-join rows)))))
        ((eobp)
-        (rounded-ui--put
-         window state (point) 'after-string
-         (if (and (bolp) (not (bobp)) (not (window-minibuffer-p window)))
-             bottom
-           (concat (propertize " " 'cursor t) "\n" bottom))))))))
+        (rounded-ui--put window state (point) 'after-string
+                         (rounded-ui--bottom-string window side bottom footer)))))))
 
 ;;;; Window layout
 

@@ -171,13 +171,13 @@ end-of-line glyph and register the dedicated buffer for cleanup."
   (and (frame-live-p frame)
        (buffer-live-p (gethash frame rounded-ui--strip-buffers))))
 
-(defun rounded-ui--release-strip (frame)
-  "Hide strip FRAME and return it to its parent's pool if space permits.
+(cl-defun rounded-ui--release-strip
+    (frame &optional (limit rounded-ui-window-prewarm-count))
+  "Hide FRAME for reuse if its parent's pool holds fewer than LIMIT strips.
 Delete the strip if it cannot be reused or window mode is off."
   (let ((parent (and (rounded-ui--usable-strip-p frame) (frame-parent frame))))
     (if (and rounded-ui-window-mode parent
-             (length< (alist-get parent rounded-ui--strip-pools)
-                      rounded-ui-window-prewarm-count))
+             (length< (alist-get parent rounded-ui--strip-pools) limit))
         ;; Avoid a separate GTK round trip for every hidden edge.
         (let ((pgtk-wait-for-event-timeout nil))
           (when (frame-visible-p frame) (make-frame-invisible frame))
@@ -389,11 +389,10 @@ See `rounded-ui--visible-popups' for the format of POPUPS."
                (views (if cuts (rounded-ui--clip-edges edges cuts) edges))
                (frames (rounded-ui--window-strips window (length views))))
     (cl-loop for view in views
-             for i from 0
+             for frame across-ref frames
              for key = (list view width height radius color)
-             do (aset frames i
-                      (rounded-ui--place-strip
-                       (aref frames i) parent origin-x origin-y gap key)))))
+             do (setf frame (rounded-ui--place-strip
+                             frame parent origin-x origin-y gap key)))))
 
 ;;; Frame layout
 
@@ -450,20 +449,19 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
   ;; Change only this frame.  In particular, leave window-divider-mode alone.
   (pcase-let* ((`(,params ,faces) (rounded-ui--original-window-style frame))
                (`(,padding-x . ,padding-y) (rounded-ui--border-insets))
-               (spacing (max rounded-ui-window-gap rounded-ui--strip-tail)))
-    (pcase-dolist (`(,key . ,original) params)
-      (let* ((padding
-              (pcase key
-                ('internal-border-width (max padding-x padding-y))
-                ('right-divider-width (* 2 padding-x))
-                ('bottom-divider-width
-                 (if (cl-loop for window in (window-list frame 'no-minibuf)
-                              always (window-at-side-p window 'bottom))
-                     padding-y
-                   (* 2 padding-y)))))
-             (size (max (+ spacing padding) (or original 0))))
-        (unless (equal size (frame-parameter frame key))
-          (set-frame-parameter frame key size))))
+               (spacing (max rounded-ui-window-gap rounded-ui--strip-tail))
+               (windows (window-list frame 'no-minibuf)))
+    (cl-flet ((reserve (key padding)
+                (let* ((original (or (alist-get key params) 0))
+                       (size (max original (+ spacing padding))))
+                  (unless (equal size (frame-parameter frame key))
+                    (set-frame-parameter frame key size)))))
+      (reserve 'internal-border-width (max padding-x padding-y))
+      (reserve 'right-divider-width (* 2 padding-x))
+      (reserve 'bottom-divider-width
+               (if (seq-every-p #'window-at-side-p windows)
+                   padding-y
+                 (* 2 padding-y))))
 
     (pcase-dolist (`(,face ,attr ,_) faces)
       (unless (equal gap (face-attribute face attr frame))
@@ -564,14 +562,14 @@ Assign vectors to new windows before releasing any surplus strips."
       ;; limit never increases the number of frames generated on idle.
       (when (or retired (length> (alist-get frame rounded-ui--strip-pools)
                                  rounded-ui-window-prewarm-count))
-        (let ((rounded-ui-window-prewarm-count
-               (+ rounded-ui-window-prewarm-count
-                  (rounded-ui--tab-reserve frame (length windows)))))
+        (let ((limit (+ rounded-ui-window-prewarm-count
+                        (rounded-ui--tab-reserve frame (length windows)))))
           (dolist (strips retired)
-            (mapc #'rounded-ui--release-strip strips))
+            (seq-doseq (strip strips)
+              (rounded-ui--release-strip strip limit)))
           (let ((pool (assq frame rounded-ui--strip-pools)))
-            (while (length> (cdr pool) rounded-ui-window-prewarm-count)
-              (rounded-ui--delete-strip (pop (cdr pool))))))))))
+            (cl-loop repeat (- (length (cdr pool)) limit)
+                     do (rounded-ui--delete-strip (pop (cdr pool))))))))))
 
 (defun rounded-ui--retire-outlines (parents)
   "Remove inactive outlines and return reusable strips grouped by PARENTS."

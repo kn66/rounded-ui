@@ -202,16 +202,17 @@ STATE for removal on the next redraw."
 
 (defun rounded-ui--popup-full-p (window state rows height)
   "Return non-nil when the current buffer fills popup WINDOW.
-Check ROWS of text or, before the first draw recorded in STATE,
-measure wrapped text against HEIGHT in pixels."
+Count an empty buffer as one row.  Before the first draw recorded
+in STATE, also check wrapped text against HEIGHT in pixels."
   (save-excursion
     (goto-char (point-min))
-    (forward-line rows)
-    (and (eobp)
-         (or (= rows (max 1 (count-lines (point-min) (point-max))))
-             (and (not truncate-lines)
-                  (not (rounded-ui--state-key state))
-                  (>= (cdr (window-text-pixel-size window)) height))))))
+    (let ((remaining (forward-line rows)))
+      (and (eobp)
+           (or (zerop remaining)
+               (and (bobp) (= rows 1))
+               (and (not truncate-lines)
+                    (not (rounded-ui--state-key state))
+                    (>= (cdr (window-text-pixel-size window)) height)))))))
 
 (defun rounded-ui--fit (window state edge-height line-height)
   "Grow the popup containing WINDOW if its text fills the available height.

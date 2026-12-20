@@ -165,43 +165,38 @@ end-of-line glyph and register the dedicated buffer for cleanup."
 
 (defvar rounded-ui-window-mode)
 
+(defun rounded-ui--usable-strip-p (frame)
+  "Return non-nil if strip FRAME and its registered buffer are live."
+  (and (frame-live-p frame)
+       (buffer-live-p (gethash frame rounded-ui--strip-buffers))))
+
 (defun rounded-ui--release-strip (frame)
   "Hide strip FRAME and return it to its parent's pool if space permits.
 Delete the strip if it cannot be reused or window mode is off."
-  (let ((parent (and (frame-live-p frame) (frame-parent frame))))
+  (let ((parent (and (rounded-ui--usable-strip-p frame) (frame-parent frame))))
     (if (and rounded-ui-window-mode parent
-             (buffer-live-p (gethash frame rounded-ui--strip-buffers))
-             (< (length (alist-get parent rounded-ui--strip-pools))
-                rounded-ui-window-prewarm-count))
+             (length< (alist-get parent rounded-ui--strip-pools)
+                      rounded-ui-window-prewarm-count))
         ;; Avoid a separate GTK round trip for every hidden edge.
         (let ((pgtk-wait-for-event-timeout nil))
           (when (frame-visible-p frame) (make-frame-invisible frame))
           (push frame (alist-get parent rounded-ui--strip-pools)))
       (rounded-ui--delete-strip frame))))
 
-(defun rounded-ui--usable-strip-p (frame)
-  "Return non-nil if strip FRAME and its registered buffer are live."
-  (and (frame-live-p frame)
-       (buffer-live-p (gethash frame rounded-ui--strip-buffers))))
-
 (defun rounded-ui--take-strip (parent key)
   "Remove and return a reusable strip from the pool of PARENT.
 Prefer a strip whose cached image matches KEY.  Return nil if no
 usable strip remains."
-  (let* ((pool (assq parent rounded-ui--strip-pools))
-         (match (seq-find (lambda (frame)
-                            (and (rounded-ui--usable-strip-p frame)
-                                 (equal key
-                                        (frame-parameter
-                                         frame 'rounded-ui-image))))
-                          (cdr pool))))
-    (if match
-        (progn
-          (setcdr pool (delq match (cdr pool)))
-          match)
-      (while (and (cdr pool) (not (rounded-ui--usable-strip-p (cadr pool))))
-        (rounded-ui--delete-strip (pop (cdr pool))))
-      (when (cdr pool) (pop (cdr pool))))))
+  (let ((pool (assq parent rounded-ui--strip-pools)))
+    (or (cl-loop for frame in (cdr pool)
+                 when (and (rounded-ui--usable-strip-p frame)
+                           (equal key (frame-parameter frame 'rounded-ui-image)))
+                 do (setcdr pool (delq frame (cdr pool)))
+                 and return frame)
+        (cl-loop while (cdr pool)
+                 for frame = (pop (cdr pool))
+                 if (rounded-ui--usable-strip-p frame) return frame
+                 else do (rounded-ui--delete-strip frame)))))
 
 ;;;; Rendering and placement
 
@@ -314,53 +309,47 @@ hide them for reuse by WINDOW when pooling is disabled."
   "Return the visible pieces of VIEW after clipping it around POPUPS.
 VIEW is (X Y WIDTH HEIGHT).  Each popup is (LEFT TOP RIGHT BOTTOM).
 Both use pixels relative to the outline's top left corner.
+Allow for the child frame extending past the SVG's right edge.
 Order pieces left to right if HORIZONTAL, otherwise top to bottom."
   (pcase-let* ((`(,x ,y ,width ,height) view)
                (start (if horizontal x y))
                (end (+ start (if horizontal width height)))
                (minimum (if horizontal 1 rounded-ui--min-strip-height))
-               (cuts nil) (pieces nil))
-
-    ;; Every child frame extends past the SVG's right edge.
-    (pcase-dolist (`(,left ,top ,right ,bottom) popups)
-      (setq left (- left rounded-ui--strip-tail))
-      (when (and (< x right) (< left (+ x width))
-                 (< y bottom) (< top (+ y height)))
-        (push (if horizontal (cons left right) (cons top bottom)) cuts)))
-
-    (pcase-dolist (`(,cut-start . ,cut-end)
-                   (nconc (sort cuts :key #'car) (list (cons end end))))
-      (let ((length (- cut-start start)))
-        (when (>= length minimum)
-          (push (if horizontal (list start y length height)
-                  (list x start width length))
-                pieces)))
-      (setq start (max start cut-end)))
-    (nreverse pieces)))
+               (cuts
+                (cl-loop for (left top right bottom) in popups
+                         for cut-left = (- left rounded-ui--strip-tail)
+                         when (and (< x right) (< cut-left (+ x width))
+                                   (< y bottom) (< top (+ y height)))
+                         collect (if horizontal (cons cut-left right)
+                                   (cons top bottom)))))
+    (cl-loop for (cut-start . cut-end) in
+             (nconc (sort cuts :key #'car) (list (cons end end)))
+             for span = (- cut-start start)
+             when (>= span minimum)
+             collect (if horizontal (list start y span height)
+                       (list x start width span))
+             do (setq start (max start cut-end)))))
 
 (defun rounded-ui--clip-edges (edges cuts)
   "Clip EDGES around popup bounds CUTS and limit the strip count.
 EDGES lists the top, bottom, left and right views in that order.
-See `rounded-ui--visible-strips' for the view and popup formats."
-  (let (primary extra)
-    ;; Append fragments last so splitting one edge leaves the other
-    ;; edges in their existing frames, with their cached SVGs intact.
-    (cl-loop for edge in edges for i from 0
-             for horizontal = (< i 2)
-             for views = (rounded-ui--visible-strips edge horizontal cuts)
-             for pieces = (cl-loop for view in views
-                                   for (_ _ width height) = view
-                                   collect (cons (if horizontal width height)
-                                                 view))
-             when pieces do
-             (push (car pieces) primary)
-             (setq extra (nconc extra (cdr pieces))))
-
-    (let ((pieces (nconc (nreverse primary) extra)))
-      (when (length> pieces rounded-ui--max-outline-strips)
-        (setq pieces (ntake rounded-ui--max-outline-strips
-                            (sort pieces :key #'car :lessp #'>))))
-      (mapcar #'cdr pieces))))
+Keep the first piece of each edge ahead of extra fragments so the
+other edges can reuse their frames and cached images."
+  (cl-loop for edge in edges for i from 0
+           for horizontal = (< i 2)
+           for views = (rounded-ui--visible-strips edge horizontal cuts)
+           for pieces = (cl-loop for view in views
+                                 for (_ _ width height) = view
+                                 collect (cons (if horizontal width height)
+                                               view))
+           when pieces collect (car pieces) into primary
+           and nconc (cdr pieces) into extra
+           finally
+           (let ((all (nconc primary extra)))
+             (when (length> all rounded-ui--max-outline-strips)
+               (setq all (ntake rounded-ui--max-outline-strips
+                                (sort all :key #'car :lessp #'>))))
+             (cl-return (mapcar #'cdr all)))))
 
 (defun rounded-ui--outline-radius (width height side padding-y)
   "Limit the corner radius of a WIDTH by HEIGHT outline in pixels.
@@ -491,8 +480,8 @@ Each entry is (PARENT LEFT TOP RIGHT BOTTOM) in PARENT's pixel coordinates."
        (cl-loop for (parent) in rounded-ui--window-frames
                 when (and (frame-live-p parent) (eq t (frame-visible-p parent))
                           (not (assq parent rounded-ui--popup-bounds))
-                          (< (length (alist-get parent rounded-ui--strip-pools))
-                             rounded-ui-window-prewarm-count))
+                          (length< (alist-get parent rounded-ui--strip-pools)
+                                   rounded-ui-window-prewarm-count))
                 return parent)))
 
 (defun rounded-ui--schedule-prewarm (&optional continuing)
@@ -572,15 +561,15 @@ Assign vectors to new windows before releasing any surplus strips."
 
       ;; Keep only the difference from the largest saved layout.  This
       ;; limit never increases the number of frames generated on idle.
-      (when (or retired (> (length (alist-get frame rounded-ui--strip-pools))
-                           rounded-ui-window-prewarm-count))
+      (when (or retired (length> (alist-get frame rounded-ui--strip-pools)
+                                 rounded-ui-window-prewarm-count))
         (let ((rounded-ui-window-prewarm-count
                (+ rounded-ui-window-prewarm-count
                   (rounded-ui--tab-reserve frame (length windows)))))
           (dolist (strips retired)
             (mapc #'rounded-ui--release-strip strips))
           (let ((pool (assq frame rounded-ui--strip-pools)))
-            (while (> (length (cdr pool)) rounded-ui-window-prewarm-count)
+            (while (length> (cdr pool) rounded-ui-window-prewarm-count)
               (rounded-ui--delete-strip (pop (cdr pool))))))))))
 
 (defun rounded-ui--retire-outlines (parents)

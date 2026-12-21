@@ -19,24 +19,13 @@
          (tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default)))
          (background (if (equal tab bar)
                          (color-name-to-rgb (face-background 'default))
-                       tab))
-         (fill (if (equal background bar)
-                   (color-blend
-                    (color-name-to-rgb
-                     (face-foreground 'tab-bar-tab nil 'default))
-                    bar 0.18)
-                 background)))
-    (rounded-ui--rgb-hex fill)))
-
-(defun rounded-ui--tab-cap (height radius fill right)
-  "Return a display string for one rounded tab end in color FILL.
-HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
-non-nil, or the left end otherwise."
-  (let ((svg (svg-create radius height)))
-    (svg-rectangle svg (if right (- radius) 0) 0 (* 2 radius) height
-                   :rx radius :ry radius :fill fill)
-    (propertize " " 'face 'tab-bar
-                'display (svg-image svg :ascent 'center :scale 1))))
+                       tab)))
+    (rounded-ui--rgb-hex
+     (if (equal background bar)
+         (color-blend
+          (color-name-to-rgb (face-foreground 'tab-bar-tab nil 'default))
+          bar 0.18)
+       background))))
 
 (defun rounded-ui--size-tabs (resize items)
   "Reserve both rounded ends when RESIZE distributes space among ITEMS."
@@ -53,9 +42,9 @@ non-nil, or the left end otherwise."
      (let* ((height (frame-char-height))
             (radius (rounded-ui--auto-radius height))
             (fill (rounded-ui--tab-fill))
-            (label (concat (rounded-ui--tab-cap height radius fill nil)
+            (label (concat (rounded-ui--cap height radius fill 'tab-bar nil)
                            name
-                           (rounded-ui--tab-cap height radius fill t))))
+                           (rounded-ui--cap height radius fill 'tab-bar t))))
        ;; Each cap occupies one character and keeps the tab bar face.
        (add-face-text-property 1 (1- (length label))
                                `(:box nil :background ,fill) nil label)
@@ -65,12 +54,12 @@ non-nil, or the left end otherwise."
 
 (defun rounded-ui--set-tab-advice (enabled)
   "Install tab sizing and rendering advice when ENABLED, else remove it."
-  (cl-loop for (target where fn) in
-           '((tab-bar-auto-width :around rounded-ui--size-tabs)
-             (tab-bar-make-keymap-1 :filter-return rounded-ui--format-tab))
-           do (if enabled
-                  (advice-add target where fn)
-                (advice-remove target fn))))
+  (pcase-dolist (`(,target ,where ,fn)
+                 '((tab-bar-auto-width :around rounded-ui--size-tabs)
+                   (tab-bar-make-keymap-1 :filter-return rounded-ui--format-tab)))
+    (if enabled
+        (advice-add target where fn)
+      (advice-remove target fn))))
 
 (provide 'rounded-ui-tab)
 ;;; rounded-ui-tab.el ends here

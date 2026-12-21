@@ -429,23 +429,32 @@ Save the original face backgrounds in STATE for restoration on detach."
 The final body and window widths depend on the margins and popup size."
   (let* ((frame (window-frame window))
          (parent (frame-parent frame))
-         (popup (and parent (not (window-minibuffer-p window))))
+         (mini (window-minibuffer-p window))
+         (popup (and parent (not mini)))
+         (aligned (and mini (null rounded-ui-inset)
+                       (gethash frame rounded-ui--gaps)))
          (char-width (frame-char-width frame))
          (line-height (frame-char-height frame))
          (radius (if popup (min rounded-ui-child-radius (1- char-width))
                    (rounded-ui--radius line-height)))
          (padding (if popup char-width
                     (rounded-ui--padding line-height radius)))
+         ;; Margins take whole columns. Put the remaining pixels inside
+         ;; the outline so the outer edge stays flush with the frame gap.
+         (margin (if aligned
+                     (* char-width (max 1 (/ (1- padding) char-width)))
+                   padding))
          (background (rounded-ui--svg-color
                       (face-background 'default frame t) frame)))
     (make-rounded-ui--geometry
-     :popup popup :radius radius :padding padding
-     :line-height line-height :shift (mod (- padding) char-width)
-     :edge-height (if popup
-                      (min rounded-ui--max-popup-edge-height char-width
-                           (1+ (/ line-height 4)))
-                    line-height)
-     :inset (cond (popup 0)
+     :popup popup :radius radius :padding margin
+     :inner-fringe (and aligned (max 1 (- padding margin)))
+     :line-height line-height :shift (mod (- margin) char-width)
+     :edge-height (cond (popup (min rounded-ui--max-popup-edge-height char-width
+                                    (1+ (/ line-height 4))))
+                        (aligned (1+ (rounded-ui--auto-radius line-height)))
+                        (t line-height))
+     :inset (cond ((or popup aligned) 0)
                   (rounded-ui-inset (min (1- line-height) rounded-ui-inset))
                   (t (- line-height 1 (rounded-ui--auto-radius line-height))))
      :color (rounded-ui--svg-color
@@ -462,7 +471,7 @@ Use DEFAULT-MARGINS for the minibuffer.  For popups, keep existing
 margins and add one column on any side without a margin.
 Return non-nil if the requested margins fit."
   (pcase-let* (((cl-struct rounded-ui--geometry
-                           popup edge-height line-height radius shift
+                           popup edge-height line-height radius shift inner-fringe
                            background outer-background)
                 geometry)
                (frame (window-frame window))
@@ -483,8 +492,8 @@ Return non-nil if the requested margins fit."
                      (window-fringes window)))
           (when outside
             (set-window-fringes window left right nil persistent)))
-      (let ((edge (max 1 (- (or rounded-ui-inset radius) shift))))
-        (set-window-fringes window edge edge t)))
+      (let ((edge (or inner-fringe (max 1 (- (or rounded-ui-inset radius) shift)))))
+        (set-window-fringes window edge edge (not inner-fringe))))
     (setf (rounded-ui--state-outside state) (window-fringes window))
     (when (set-window-margins window (car margins) (cdr margins))
       (setf (rounded-ui--state-applied state) margins))
@@ -599,12 +608,11 @@ when the minibuffer has a decoration state."
   (when (and (rounded-ui--svg-supported-p)
              (bound-and-true-p icomplete-vertical-mode)
              (local-variable-p 'icomplete-prospects-height))
-    (let ((saved (buffer-local-set-state
-                  icomplete-prospects-height
-                  (min icomplete-prospects-height
-                       (max 2 (- (floor (max-mini-window-lines)) 2))))))
-      (when-let* ((state
-                   (gethash (active-minibuffer-window) rounded-ui--windows)))
+    (let* ((limit (max 2 (- (floor (max-mini-window-lines)) 2)))
+           (saved (buffer-local-set-state icomplete-prospects-height
+                                          (min icomplete-prospects-height limit)))
+           (state (gethash (active-minibuffer-window) rounded-ui--windows)))
+      (when state
         (push saved (rounded-ui--state-locals state))))))
 
 ;;; Global minor modes
@@ -612,23 +620,27 @@ when the minibuffer has a decoration state."
 (defun rounded-ui--set-hooks (enabled bindings)
   "Add or remove hook BINDINGS according to ENABLED.
 Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
-  (cl-loop for (fn depth . hooks) in bindings
-           do (dolist (hook hooks)
-                (if enabled
-                    (add-hook hook fn depth)
-                  (remove-hook hook fn)))))
+  (pcase-dolist (`(,fn ,depth . ,hooks) bindings)
+    (dolist (hook hooks)
+      (if enabled
+          (add-hook hook fn depth)
+        (remove-hook hook fn)))))
 
 ;;;###autoload
 (define-minor-mode rounded-ui-window-mode
-  "Decorate ordinary windows using free header and mode lines and fringes.
+  "Round standard mode lines and decorate free lines and fringes.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
   (rounded-ui--set-hooks
    rounded-ui-window-mode
-   '((rounded-ui--inline-sync 90 window-state-change-functions
-                             enable-theme-functions disable-theme-functions)))
+   '((rounded-ui--org-edges 85 pre-redisplay-functions)
+     (rounded-ui--inline-sync 90 window-state-change-functions)
+     (rounded-ui--theme-changed 90 enable-theme-functions disable-theme-functions)))
   (if rounded-ui-window-mode
-      (rounded-ui--inline-sync)
+      (progn
+        (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
+        (rounded-ui--inline-sync))
+    (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
     (rounded-ui--inline-clear)))
 
 ;;;###autoload

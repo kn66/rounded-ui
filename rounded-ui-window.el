@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Draw SVG edges in vacant window lines and vertical rules in fringes.
-;; Preserve existing formats and prefixes.
+;; Round the standard mode line and preserve custom formats and prefixes.
 ;; The entry point in rounded-ui.el manages the global mode and hooks.
 
 ;;; Code:
@@ -15,9 +15,21 @@
 
 ;;; Window outlines
 
+(defcustom rounded-ui-window-gap 6
+  "Space around the frame interior and between windows, in pixels.
+Set to nil to preserve the existing internal border and dividers.
+The bottom divider also separates the last window from the minibuffer."
+  :type '(choice (const :tag "Keep existing spacing" nil) natnum)
+  :group 'rounded-ui)
+
 (defcustom rounded-ui-window-radius 12
   "Outer corner radius in pixels for ordinary windows."
   :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-mode-line-radius 12
+  "Corner radius for the standard mode line, or nil to leave it alone."
+  :type '(choice (const :tag "Disabled" nil) natnum)
+  :group 'rounded-ui)
 
 (defface rounded-ui-window-border-active '((t :inherit minibuffer-prompt))
   "Foreground color of the selected window's border."
@@ -68,10 +80,54 @@ inactive face has no foreground, blend the default face colors."
           1 width '(top t)))
       (propertize " " 'display (list area name 'rounded-ui-window-side)))))
 
+(defvar-local rounded-ui--org-view nil
+  "Last visible Org range and modification tick decorated in this buffer.")
+
+(defun rounded-ui--org-prefix (value marks)
+  "Return a replacement for Org prefix VALUE, or nil to leave it alone.
+Save the original string on the fringe marks for removal when MARKS is nil."
+  (when (stringp value)
+    (cond
+     ((null marks) (get-text-property 0 'rounded-ui-original value))
+     ;; Org uses empty strings before the first heading and at level one.
+     ((or (string-empty-p value) (eq (get-text-property 0 'face value) 'org-indent))
+      (concat (propertize marks 'rounded-ui-original value) value)))))
+
+(defun rounded-ui--org-prefixes (start end marks)
+  "Compose visible Org prefixes with MARKS, or restore them from START to END."
+  (with-silent-modifications
+    (dolist (prop '(line-prefix wrap-prefix))
+      (let ((pos start))
+        (while (< pos end)
+          (if (and marks (invisible-p pos))
+              (setq pos (next-single-char-property-change pos 'invisible nil end))
+            (let ((next (next-single-property-change pos prop nil end))
+                  (prefix (rounded-ui--org-prefix (get-text-property pos prop) marks)))
+              (when prefix (put-text-property pos next prop prefix))
+              (setq pos next))))))))
+
+(defun rounded-ui--org-edges (window)
+  "Decorate newly visible or reindented Org lines in WINDOW."
+  (when-let* ((enabled (bound-and-true-p org-indent-mode))
+              (entry (gethash (current-buffer) rounded-ui--inline-prefixes))
+              (marks (nth 1 entry))
+              ((eq marks line-prefix))
+              ((eq marks wrap-prefix)))
+    (let ((start (max (point-min) (window-start window)))
+          (end (min (point-max) (or (window-end window t) (window-start window)))))
+      (unless (equal rounded-ui--org-view (list start end (buffer-modified-tick)))
+        (rounded-ui--org-prefixes start end marks)
+        (setq rounded-ui--org-view (list start end (buffer-modified-tick)))))))
+
 (defun rounded-ui--remove-prefix (buffer entry)
   "Restore BUFFER's prefixes only while they still match ENTRY."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
+      (when rounded-ui--org-view
+        (save-restriction
+          (widen)
+          (rounded-ui--org-prefixes (point-min) (point-max) nil))
+        (kill-local-variable 'rounded-ui--org-view))
       (when (eq line-prefix (nth 1 entry))
         (buffer-local-restore-state (nth 2 entry)))
       (when (and (nth 3 entry) (eq wrap-prefix (nth 1 entry)))
@@ -119,41 +175,98 @@ inactive face has no foreground, blend the default face colors."
                           'face face))
             (corner t)))))
 
+(defconst rounded-ui--standard-mode-line
+  (cadar (get 'mode-line-format 'standard-value))
+  "The factory mode line, independent of the user's default format.")
+
+(defun rounded-ui--capsule-key (window width bg border)
+  "Return the dimensions and colors for WINDOW's mode line on BG with BORDER."
+  (let* ((frame (window-frame window))
+         (char-width (frame-char-width frame))
+         (height (window-mode-line-height window))
+         (radius (min rounded-ui-mode-line-radius (/ height 2)))
+         (face (if (or (eq window (frame-selected-window frame))
+                       (not mode-line-in-non-selected-windows))
+                   'mode-line-active 'mode-line-inactive)))
+    (when (and (> radius 0) (>= width (+ (* 2 radius) char-width)))
+      (let ((fill (rounded-ui--svg-color (face-background face frame 'default) frame))
+            (stroke (and (eq face 'mode-line-inactive) border)))
+        (list width char-width height radius bg fill stroke
+              (or stroke
+                  (face-attribute face :underline frame 'default)
+                  (face-attribute face :overline frame 'default)))))))
+
+(defun rounded-ui--capsule-text (face)
+  "Apply FACE over the standard mode line's individual field faces."
+  (let ((text (format-mode-line mode-line-format t)))
+    (add-face-text-property 0 (length text) face nil text)
+    ;; Emacs interprets percent escapes again in an :eval result.
+    (replace-regexp-in-string "%" "\\&\\&" text t)))
+
+(defun rounded-ui--capsule (width char-width height radius bg fill stroke restyle)
+  "Fit live mode line text between two caps in WIDTH pixels.
+CHAR-WIDTH bounds the text.  HEIGHT, RADIUS, BG and FILL describe the caps.
+STROKE is the optional outline color.
+RESTYLE overrides field backgrounds and straight rules when necessary."
+  (let* ((key (list 'caps height radius bg fill stroke))
+         (face (list :background bg :box nil :overline nil :underline nil))
+         (body (list :background fill :overline nil :underline nil
+                     :box (when stroke (list :line-width '(0 . -1) :color stroke))))
+         (caps (with-memoization (gethash key rounded-ui--inline-cache)
+                 (cons (rounded-ui--cap height radius fill face nil stroke)
+                       (rounded-ui--cap height radius fill face t stroke))))
+         (columns (/ (- width (* 2 radius)) char-width))
+         (gap (propertize " " 'face body
+                          'display `(space :align-to (+ left-fringe (,(- width radius)))))))
+    (list (car caps)
+          (if restyle
+              `(,(- columns) (:eval (rounded-ui--capsule-text ',body)))
+            `(:propertize (,(- columns) ("" mode-line-format)) face ,body))
+          gap (cdr caps))))
+
 (defun rounded-ui--inline-format (param key)
   "Build a format for PARAM using cached images for geometry and colors KEY."
   (let* ((args (append key (list (eq param 'mode-line-format))))
          (edge (with-memoization (gethash args rounded-ui--inline-cache)
-                 ;; Bound retained images during a long interactive resize.
-                 (when (>= (hash-table-count rounded-ui--inline-cache) 64)
-                   (clrhash rounded-ui--inline-cache))
                  (apply #'rounded-ui--inline-edge args))))
     ;; A minor mode can install its buffer format between layout hooks.
     ;; Let it take effect on the very next redisplay.
     (list (list param param edge))))
 
 (defun rounded-ui--inline-window (window bg)
-  "Decorate vacant lines in WINDOW without replacing package formats."
+  "Decorate free lines and the standard mode line in WINDOW on BG."
   (let* ((old (gethash window rounded-ui--inline-lines))
          (width (- (window-pixel-width window) (window-right-divider-width window)))
          (fringes (window-fringes window))
          (radius (min 20 rounded-ui-window-radius))
-         (key (list width (car fringes) (cadr fringes) radius bg
-                    (rounded-ui--window-border-color window)))
+         (border (rounded-ui--window-border-color window))
+         (eligible (and (>= (window-total-height window) 4)
+                        (not (window-parameter window 'window-side))))
+         (edge-key (and eligible
+                        (> width (* 2 (+ 1 (max 4 radius)
+                                         (max (car fringes) (cadr fringes)))))
+                        (list width (car fringes) (cadr fringes) radius bg border)))
          entries)
     (dolist (param '(header-line-format mode-line-format))
-      (let* ((entry (assq param old))
+      (let* ((value (buffer-local-value param (window-buffer window)))
+             (capsule (and eligible (eq param 'mode-line-format)
+                           rounded-ui-mode-line-radius
+                           value (equal value rounded-ui--standard-mode-line)
+                           (rounded-ui--capsule-key window width bg border)))
+             (key (or capsule (and (not value) edge-key)))
+             (entry (assq param old))
              (current (window-parameter window param))
              (owned (and entry (eq current (nth 2 entry)))))
         (cond
-         ((or (buffer-local-value param (window-buffer window))
-              (<= width (* 2 (+ 1 (max 4 radius)
-                                 (max (car fringes) (cadr fringes)))))
-              (< (window-total-height window) 4)
-              (window-parameter window 'window-side))
+         ((null key)
           (when owned (set-window-parameter window param nil)))
          ((and owned (equal (cadr entry) key)) (push entry entries))
          ((or owned (not current))
-          (let ((format (rounded-ui--inline-format param key)))
+          (when (>= (hash-table-count rounded-ui--inline-cache) 64)
+            (clrhash rounded-ui--inline-cache))
+          (let ((format (if capsule
+                            (apply #'rounded-ui--capsule capsule)
+                          (rounded-ui--inline-format param key))))
             (set-window-parameter window param format)
             (push (list param key format) entries))))))
     (if entries (puthash window entries rounded-ui--inline-lines)
@@ -165,12 +278,56 @@ inactive face has no foreground, blend the default face colors."
        (not (eq (frame-parameter frame 'minibuffer) 'only))
        (rounded-ui--svg-supported-p frame)))
 
+(defvar rounded-ui--gaps (make-hash-table :test 'eq :weakness 'key)
+  "Frame to (GAP BACKGROUND SAVED-WIDTHS SAVED-COLORS).")
+
+(defun rounded-ui--restore-gap (frame state)
+  "Restore the border and dividers on FRAME that still match STATE."
+  (remhash frame rounded-ui--gaps)
+  (when (frame-live-p frame)
+    (pcase-let ((`(,gap ,bg ,widths ,colors) state))
+      (pcase-dolist (`(,param . ,original) widths)
+        (when (equal (frame-parameter frame param) gap)
+          (set-frame-parameter frame param original)))
+      (pcase-dolist (`(,face ,attribute ,original) colors)
+        (when (equal (face-attribute face attribute frame) bg)
+          (set-face-attribute face frame attribute original))))))
+
+(defun rounded-ui--sync-gap (frame bg)
+  "Match the internal border and dividers of FRAME to BG."
+  (let ((old (gethash frame rounded-ui--gaps))
+        (gap (and bg rounded-ui-window-gap)))
+    (unless (and (equal gap (car old)) (equal bg (cadr old)))
+      (when old (rounded-ui--restore-gap frame old))
+      (when gap
+        (let (widths colors)
+          (dolist (param '(internal-border-width right-divider-width bottom-divider-width))
+            (push (cons param (frame-parameter frame param)) widths))
+          (pcase-dolist (`(,face ,attribute)
+                         '((internal-border :background)
+                           (window-divider :foreground)
+                           (window-divider-first-pixel :foreground)
+                           (window-divider-last-pixel :foreground)))
+            (push (list face attribute (face-attribute face attribute frame)) colors))
+          (puthash frame (list gap bg widths colors) rounded-ui--gaps)
+          (dolist (entry widths)
+            (set-frame-parameter frame (car entry) gap))
+          (pcase-dolist (`(,face ,attribute ,_) colors)
+            (set-face-attribute face frame attribute bg)))))))
+
+(defun rounded-ui--gap-changed (_symbol _value operation _where)
+  "Refresh divider and mode line geometry after a gap setting OPERATION."
+  ;; Variable watchers run before the new value is installed.
+  (when (eq operation 'set)
+    (set-frame-window-state-change (selected-frame) t)))
+
 (defun rounded-ui--inline-sync (&rest _)
   "Refresh inline edges and collect buffer-local sides across frames."
   (let (layouts)
     (dolist (frame (frame-list))
       (let ((bg (and (rounded-ui--outline-parent-p frame)
                      (rounded-ui--svg-color (face-background 'default frame) frame))))
+        (rounded-ui--sync-gap frame bg)
         (dolist (window (window-list frame 'no-minibuf))
           (when bg (rounded-ui--inline-window window bg))
           ;; Prefixes are buffer-local, so every view must agree.
@@ -185,6 +342,11 @@ inactive face has no foreground, blend the default face colors."
                     'skip))))))
     (rounded-ui--sync-prefixes layouts)))
 
+(defun rounded-ui--theme-changed (_theme)
+  "Reapply gap colors even when a theme leaves the background unchanged."
+  (maphash #'rounded-ui--restore-gap rounded-ui--gaps)
+  (rounded-ui--inline-sync))
+
 (defun rounded-ui--inline-clear ()
   "Release only settings still owned by the inline renderer."
   (maphash (lambda (window entries)
@@ -195,7 +357,8 @@ inactive face has no foreground, blend the default face colors."
            rounded-ui--inline-lines)
   (clrhash rounded-ui--inline-lines)
   (clrhash rounded-ui--inline-cache)
-  (rounded-ui--sync-prefixes nil))
+  (rounded-ui--sync-prefixes nil)
+  (maphash #'rounded-ui--restore-gap rounded-ui--gaps))
 
 (provide 'rounded-ui-window)
 ;;; rounded-ui-window.el ends here

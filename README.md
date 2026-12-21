@@ -68,6 +68,12 @@ the line height. Horizontal padding uses 55%. With a 22 px line height,
 that gives an 8 px radius, 8 px above and below the text and 12 px on
 each side.
 
+When both modes are active, the minibuffer uses the frame padding and
+bottom divider set by `rounded-ui-window-gap`. Its border aligns with the
+windows above it. Set `rounded-ui-inset` to a number to add a separate
+inset. With `rounded-ui-window-gap` set to `nil`, the minibuffer keeps
+its standalone spacing.
+
 ## Child frames
 
 The package that opens a popup controls its width and horizontal position.
@@ -121,14 +127,28 @@ edge with rounded corners at the top of the window. The bottom edge
 appears only when the mode line is free. Each edge uses up to 20 pixels
 of vertical space. Side windows and very small windows skip these edges.
 
+The standard Emacs mode line keeps its theme background and gets rounded
+ends. Inactive mode lines use a one-pixel outline in the color of
+`rounded-ui-window-border-inactive`. Text and mouse bindings stay live.
+Narrow windows can truncate the text to make room for both ends. Custom mode line
+formats are left alone. Set `rounded-ui-mode-line-radius` to `nil` before
+enabling the mode to keep the standard mode line unchanged.
+
 The sides use repeating bitmaps in fringes 1 to 16 pixels wide. The mode
 sets `line-prefix` only when it is empty and uses `wrap-prefix` only
-when that is also empty. Existing prefixes such as Org indentation and
-other fringe indicators can leave gaps. A buffer shared with a popup,
+when that is also empty. With `org-indent-mode`, the mode adds fringe
+marks to Org's line and wrap prefixes without changing the indentation.
+Other prefixes and fringe indicators can leave gaps. A buffer shared with a popup,
 a side window or a window with different fringe widths skips the sides.
 
-The mode leaves divider colors and widths alone. It creates no child
-frames, overlays or idle timers.
+The mode leaves 6 pixels of space inside all four edges of the frame,
+between windows and above the minibuffer. The internal border and window
+dividers match the frame background. Change the gap while the mode is
+active with `(setq rounded-ui-window-gap 4)`. The next redisplay updates
+the spacing and mode lines together. Set the gap to `nil` to restore
+the border and divider settings. Disabling the mode also restores the
+widths and colors it still controls. It creates no child frames,
+overlays or idle timers.
 
 ## Customization
 
@@ -152,7 +172,9 @@ The popup radius stays below one character width.
 
 | Option | Default | Effect |
 | --- | --- | --- |
+| `rounded-ui-window-gap` | `6` | Frame padding and window gaps in pixels, or `nil` to keep existing settings |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
+| `rounded-ui-mode-line-radius` | `12` | Standard mode line radius, capped at half its height |
 
 ### Colors
 

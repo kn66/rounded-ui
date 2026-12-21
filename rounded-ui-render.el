@@ -64,12 +64,27 @@ Return COLOR unchanged if Emacs cannot resolve it."
 
 ;;; Border rendering
 
+(defun rounded-ui--cap (height radius fill face right &optional stroke)
+  "Return a display string for a rounded end with color FILL on FACE.
+HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
+non-nil, or the left end otherwise.  STROKE outlines the cap in one pixel."
+  (let* ((svg (svg-create radius height))
+         (inset (if stroke 0.5 0))
+         (corner (- radius inset)))
+    (svg-rectangle svg (+ (if right (- radius) 0) inset) inset
+                   (* 2 corner) (- height (* 2 inset))
+                   :rx corner :ry corner
+                   :fill fill :stroke (or stroke "none"))
+    (propertize " " 'face face
+                'display (svg-image svg :ascent 'center :scale 1))))
+
 (cl-defstruct rounded-ui--geometry
   "Pixel dimensions and colors used to draw a window border.
 Padding is the width of each margin.  Shift aligns the left border
-with the character grid."
+with the character grid.  INNER-FRINGE is the pixel gap between a
+minibuffer margin and the text when its border aligns with the frame."
   body-width padding line-height color background outer-background
-  inset edge-height popup (shift 0) radius window-width)
+  inset edge-height popup (shift 0) radius window-width inner-fringe)
 
 ;;;; Dimensions
 
@@ -96,20 +111,19 @@ with the character grid."
 The footer spans the full window width.  MASK makes the inset transparent."
   (pcase-let* (((cl-struct rounded-ui--geometry
                            body-width padding color background outer-background
-                           radius popup inset window-width)
+                           radius popup inset window-width edge-height)
                 geometry)
-               (height (rounded-ui--geometry-edge-height geometry))
-               (y (if (eq part 'top) 0 (* 2 height)))
+               (y (if (eq part 'top) 0 (* 2 edge-height)))
                (outline-width (if (eq part 'footer) window-width
                                 (+ body-width (* 2 padding))))
-               (corner (min radius (- height inset 1)))
-               (svg (rounded-ui--svg-view x y width height)))
+               (corner (min radius (- edge-height inset 1)))
+               (svg (rounded-ui--svg-view x y width edge-height)))
     (unless mask
-      (svg-rectangle svg x y width height :fill outer-background))
+      (svg-rectangle svg x y width edge-height :fill outer-background))
     (svg-rectangle svg 0.5 (+ inset 0.5) (1- outline-width)
-                   (- (* 3 height) (* inset 2) 1)
+                   (- (* 3 edge-height) (* inset 2) 1)
                    :rx (if popup radius corner)
-                   :ry (if popup (min radius (- height 0.5)) corner)
+                   :ry (if popup (min radius (- edge-height 0.5)) corner)
                    :fill (if mask "none" background)
                    :stroke color :stroke-width 1)
     (svg-image svg :ascent (if mask 'center 100)
@@ -160,8 +174,8 @@ SHIFT adds space before the left border, in pixels."
               (space 'left-margin gap)
               (rounded-ui--margin 'right-margin stroke)))))
 
-(defun rounded-ui--popup-fringes (part)
-  "Extend the top or bottom edge given by PART across both popup fringes."
+(defun rounded-ui--edge-fringes (part)
+  "Extend the top or bottom edge given by PART across both inner fringes."
   (let ((bitmap (if (eq part 'top) 'rounded-ui-top 'rounded-ui-bottom)))
     (mapconcat (lambda (area)
                  (propertize " " 'display (list area bitmap 'rounded-ui-border)))
@@ -172,25 +186,25 @@ SHIFT adds space before the left border, in pixels."
 (defun rounded-ui--row (geometry part)
   "Return the display string for PART of the border in GEOMETRY.
 PART is `top', `side' or `bottom'."
-  (pcase-let* (((cl-struct rounded-ui--geometry
-                           body-width padding color popup shift inset)
-                geometry)
-               (mask (and (not (eq part 'side)) (> inset 0))))
+  (pcase-let (((cl-struct rounded-ui--geometry
+                          body-width padding color popup shift inset inner-fringe)
+               geometry))
     ;; Centering a line-sized SVG can increase the row's ascent or
     ;; descent, leaving gaps and pushing the bottom edge out of view.
     (if (eq part 'side)
         (rounded-ui--sides padding color shift)
-      (cl-flet ((tile (x width) (rounded-ui--tile geometry part x width mask)))
-        (concat
-         (rounded-ui--margin 'left-margin (tile (- shift) (+ shift padding)))
-         (rounded-ui--margin 'right-margin
-                             (tile (+ padding body-width) padding))
-         (when popup
-           (rounded-ui--popup-fringes part))
-         (cond
-          (mask (rounded-ui--rule geometry part))
-          ;; Candidates can pass their faces to overlay strings.
-          (t (propertize " " 'display (tile padding body-width)
+      (let ((mask (> inset 0)))
+        (cl-flet ((tile (x width) (rounded-ui--tile geometry part x width mask)))
+          (concat
+           (rounded-ui--margin 'left-margin (tile (- shift) (+ shift padding)))
+           (rounded-ui--margin 'right-margin
+                               (tile (+ padding body-width) padding))
+           (when (or popup inner-fringe)
+             (rounded-ui--edge-fringes part))
+           (if mask
+               (rounded-ui--rule geometry part)
+             ;; Candidates can pass their faces to overlay strings.
+             (propertize " " 'display (tile padding body-width)
                          'face '(:underline nil :strike-through nil
                                             :overline nil)))))))))
 

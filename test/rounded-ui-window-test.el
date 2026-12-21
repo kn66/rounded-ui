@@ -44,30 +44,39 @@ Restore the window layout before restoring the original mode setting."
 ;;; Inline outlines
 
 (ert-deftest rounded-ui-inline-org-indent ()
-  "Leave Org's own prefixes visible during edits without adding overlays."
+  "Keep both fringe rules and Org indentation visible across edits."
   (skip-unless (rounded-ui-test--outline-display-p))
   (rounded-ui-test--with-single-window
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
-      (insert "* Title\n** Child\nBody text.\n")
+      (insert "#+title: Example\n* Title\n** Child\nBody text."
+              (make-string (* 2 (window-width)) ?x) "\n")
       (goto-char (point-min))
-      (forward-line 2)
+      (forward-line 3)
       (org-mode)
+      (visual-line-mode 1)
       (org-indent-mode 1)
       (org-indent-indent-buffer)
       (set-window-fringes nil 8 8)
       (redisplay t)
-      (let ((overlays (overlays-in (point-min) (point-max))))
+      (let ((overlays (overlays-in (point-min) (point-max)))
+            (x (car (posn-x-y (posn-at-point))))
+            (line (get-text-property (point) 'line-prefix))
+            (wrap (get-text-property (point) 'wrap-prefix)))
+        (should (> x 0))
+        (should (and line wrap))
         (rounded-ui-window-mode 1)
-        (redisplay t)
-        (insert "a")
-        (redisplay t)
-        (should (equal overlays (overlays-in (point-min) (point-max))))
-        (dolist (prop '(line-prefix wrap-prefix))
-          (let ((prefix (get-text-property (point) prop)))
-            (should prefix)
-            (should (eq prefix (get-char-property (point) prop
-                                                  (selected-window))))))))))
+        (dotimes (i 2)
+          (when (= i 1) (save-excursion (insert "a")))
+          (redisplay t)
+          (dolist (pos (list (point-min) (point) (- (point-max) 2)))
+            (should (equal (fringe-bitmaps-at-pos pos)
+                           '(rounded-ui-left-fringe-8 rounded-ui-right-fringe-8 nil))))
+          (should (= x (car (posn-x-y (posn-at-point)))))
+          (should (equal overlays (overlays-in (point-min) (point-max)))))
+        (rounded-ui-window-mode -1)
+        (should (equal-including-properties line (get-char-property (point) 'line-prefix)))
+        (should (equal-including-properties wrap (get-char-property (point) 'wrap-prefix)))))))
 
 (ert-deftest rounded-ui-inline-prefix-ownership ()
   "Respect existing and newly installed prefixes and restore on buffer switch."
@@ -115,11 +124,101 @@ Restore the window layout before restoring the original mode setting."
         (should-not line-prefix)
         (should-not wrap-prefix)))))
 
-(ert-deftest rounded-ui-inline-preserves-dividers ()
-  "Keep both fringe marks and leave an existing divider unchanged."
-  (skip-unless (rounded-ui-test--outline-display-p 65))
+(ert-deftest rounded-ui-window-gaps ()
+  "Apply equal gaps, restore previous settings and preserve later edits."
+  (skip-unless (rounded-ui-test--outline-display-p 65 18))
   (rounded-ui-test--with-single-window
     (let* ((frame (selected-frame))
+           (border (frame-parameter frame 'internal-border-width))
+           (matte (face-attribute 'internal-border :background frame))
+           (right (frame-parameter frame 'right-divider-width))
+           (bottom (frame-parameter frame 'bottom-divider-width))
+           (face 'window-divider-first-pixel)
+           (color (face-attribute face :foreground frame))
+           (rounded-ui-window-gap 4))
+      (unwind-protect
+          (progn
+            (split-window-below)
+            (split-window-right)
+            (rounded-ui-window-mode 1)
+            (rounded-ui-window-mode 1)
+            (rounded-ui-test--wait-for-layout)
+            (should (= 4 (frame-parameter frame 'internal-border-width)))
+            (should (zerop (color-distance (face-background 'internal-border frame)
+                                          (face-background 'default frame))))
+            (should (= 4 (window-right-divider-width)))
+            (should (= 4 (window-bottom-divider-width)))
+            (should (zerop (color-distance (face-foreground face frame)
+                                          (face-background 'default frame))))
+            (rounded-ui-window-mode -1)
+            (should (equal border (frame-parameter frame 'internal-border-width)))
+            (should (equal matte (face-attribute 'internal-border :background frame)))
+            (should (equal right (frame-parameter frame 'right-divider-width)))
+            (should (equal bottom (frame-parameter frame 'bottom-divider-width)))
+            (should (equal color (face-attribute face :foreground frame)))
+            (rounded-ui-window-mode 1)
+            (set-frame-parameter frame 'internal-border-width 9)
+            (set-frame-parameter frame 'right-divider-width 7)
+            (set-face-foreground face "#abcdef" frame)
+            (rounded-ui-window-mode -1)
+            (should (= 9 (frame-parameter frame 'internal-border-width)))
+            (should (= 7 (window-right-divider-width)))
+            (should (equal "#abcdef" (face-attribute face :foreground frame))))
+        (rounded-ui-window-mode -1)
+        (set-frame-parameter frame 'internal-border-width border)
+        (set-face-attribute 'internal-border frame :background matte)
+        (set-frame-parameter frame 'right-divider-width right)
+        (set-frame-parameter frame 'bottom-divider-width bottom)
+        (set-face-attribute face frame :foreground color)))))
+
+(ert-deftest rounded-ui-gap-follows-theme-with-same-background ()
+  "Keep dividers flush with a white background when loading Modus Operandi."
+  (skip-unless (and (rounded-ui-test--outline-display-p)
+                    (null custom-enabled-themes)
+                    (zerop (color-distance (face-background 'default) "white"))))
+  (rounded-ui-test--with-single-window
+    (let ((rounded-ui-window-gap 6))
+      (unwind-protect
+          (progn
+            (rounded-ui-window-mode 1)
+            (load-theme 'modus-operandi t)
+            (rounded-ui-test--wait-for-layout)
+            (dolist (face '(window-divider window-divider-first-pixel
+                            window-divider-last-pixel))
+              (should (zerop (color-distance (face-foreground face)
+                                             (face-background 'default))))))
+        (disable-theme 'modus-operandi)))))
+
+(ert-deftest rounded-ui-gap-change-keeps-mode-lines ()
+  "Changing the gap should resize all three capsules on the next redisplay."
+  (skip-unless (rounded-ui-test--outline-display-p 65 18))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((rounded-ui-window-gap 4))
+        (rounded-ui-window-mode 1)
+        (split-window-right)
+        (split-window-below)
+        (rounded-ui-test--wait-for-layout)
+        (dolist (gap '(6 4 6))
+          (setq rounded-ui-window-gap gap)
+          (rounded-ui-test--wait-for-layout)
+          (should (= gap (frame-parameter nil 'internal-border-width)))
+          (should (= gap (window-right-divider-width)))
+          (should (= gap (window-bottom-divider-width)))
+          (dolist (w (window-list nil 'no-minibuf))
+            (let ((y (- (window-pixel-height w) (window-bottom-divider-width w)
+                        (/ (window-mode-line-height w) 2)))
+                  (width (- (window-pixel-width w) (window-right-divider-width w))))
+              (dolist (x (list 1 (- width 2)))
+                (should (posn-image (posn-at-x-y x y w t)))))))))))
+
+(ert-deftest rounded-ui-inline-preserves-dividers ()
+  "With gaps disabled, leave an existing divider unchanged."
+  (skip-unless (rounded-ui-test--outline-display-p 65))
+  (rounded-ui-test--with-single-window
+    (let* ((rounded-ui-window-gap nil)
+           (frame (selected-frame))
            (width (frame-parameter frame 'right-divider-width))
            (bottom (frame-parameter frame 'bottom-divider-width))
            (face 'window-divider-first-pixel)
@@ -137,6 +236,72 @@ Restore the window layout before restoring the original mode setting."
             (should (= 2 (length line-prefix))))
         (set-frame-parameter frame 'right-divider-width width)
         (set-frame-parameter frame 'bottom-divider-width bottom)))))
+
+(ert-deftest rounded-ui-standard-mode-line-caps ()
+  "Round both ends of the standard mode line and restore it on disable."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((original (copy-tree mode-line-format))
+            (window (selected-window)))
+        (dolist (enabled '(1 -1))
+          (rounded-ui-window-mode enabled)
+          (rounded-ui-test--wait-for-layout)
+          (should (equal mode-line-format original))
+          (let ((y (- (window-pixel-height)
+                      (window-bottom-divider-width)
+                      (/ (window-mode-line-height) 2))))
+            (dolist (x (list 1 (- (window-pixel-width) 2)))
+              (let ((pos (posn-at-x-y x y window t)))
+                (should (eq (posn-area pos) 'mode-line))
+                (if (> enabled 0)
+                    (should (eq (plist-get (cdr (posn-image pos)) :type) 'svg))
+                  (should-not (posn-image pos)))))))
+        (should-not (window-parameter window 'mode-line-format))))))
+
+(ert-deftest rounded-ui-inactive-mode-line-caps ()
+  "Keep both caps visible when the inactive face matches the buffer."
+  (skip-unless (rounded-ui-test--outline-display-p 65 18))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((face 'mode-line-inactive)
+             (original (face-attribute face :background))
+             (bg (face-background 'default))
+             (top (selected-window))
+             (bottom (split-window-below)))
+        (unwind-protect
+            (progn
+              (set-face-background face bg (selected-frame))
+              (rounded-ui-window-mode 1)
+              (dolist (inactive (list bottom top))
+                (select-window (if (eq inactive top) bottom top))
+                (rounded-ui-test--wait-for-layout)
+                (let ((y (- (window-pixel-height inactive)
+                            (window-bottom-divider-width inactive)
+                            (/ (window-mode-line-height inactive) 2))))
+                  (dolist (x (list 1 (- (window-pixel-width inactive) 2)))
+                    (let* ((pos (posn-at-x-y x y inactive t))
+                           (svg (plist-get (cdr (posn-image pos)) :data)))
+                      (should (string-match "fill=\"\\(#[[:xdigit:]]+\\)\"" svg))
+                      (should (zerop (color-distance bg (match-string 1 svg))))
+                      (should (string-match "stroke=\"\\(#[[:xdigit:]]+\\)\"" svg))
+                      (should (> (color-distance bg (match-string 1 svg)) 0)))))))
+          (set-face-attribute face (selected-frame) :background original))))))
+
+(ert-deftest rounded-ui-standard-mode-line-disabled ()
+  "Leave the standard mode line alone when its radius is nil."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((rounded-ui-mode-line-radius nil)
+            (original (copy-tree mode-line-format)))
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (should (equal mode-line-format original))
+        (should-not (window-parameter nil 'mode-line-format))))))
 
 (ert-deftest rounded-ui-inline-preserves-package-formats ()
   "Leave existing window and buffer formats intact, including late changes."
@@ -227,6 +392,47 @@ Restore the window layout before restoring the original mode setting."
                 (should (equal fringes (window-fringes window))))
               (should-not (overlays-in (point-min) (point-max))))))
       (when enabled (rounded-ui-window-mode 1)))))
+
+(ert-deftest rounded-ui-minibuffer-shares-frame-gap ()
+  "Align the minibuffer with the windows only for automatic spacing."
+  (skip-unless (rounded-ui-test--outline-display-p 50 16))
+  (rounded-ui-test--with-single-window
+    (let ((mini-enabled rounded-ui-mode)
+          (rounded-ui-window-gap 6)
+          (rounded-ui-inset nil))
+      (unwind-protect
+          (cl-flet ((layout ()
+                      (let (result)
+                        (minibuffer-with-setup-hook
+                            (lambda ()
+                              (run-at-time
+                               0.1 nil
+                               (lambda ()
+                                 (let ((w (active-minibuffer-window)))
+                                   (setq unread-command-events '(13)
+                                         result (list (window-fringes w)
+                                                      (window-margins w)
+                                                      (window-pixel-height w)
+                                                      (cdar (window-lines-pixel-dimensions w))))))))
+                          (read-from-minibuffer "Input: "))
+                        result)))
+            (rounded-ui-mode 1)
+            (let ((solo (layout))
+                  (explicit (let ((rounded-ui-inset 5)) (layout))))
+              (rounded-ui-window-mode 1)
+              (pcase-let ((`(,fringes ,margins ,height ,top) (layout)))
+                (should-not (nth 2 fringes))
+                (should (< height (nth 2 solo)))
+                (should (= top (1+ (round (* 0.35 (frame-char-height))))))
+                (should (= (+ (* (car margins) (frame-char-width)) (car fringes))
+                           (max (1+ (frame-char-width))
+                                (round (* 0.55 (frame-char-height)))))))
+              (let ((rounded-ui-inset 5))
+                (should (equal explicit (layout))))
+              (setq rounded-ui-window-gap nil)
+              (rounded-ui-test--wait-for-layout)
+              (should (equal solo (layout)))))
+        (rounded-ui-mode (if mini-enabled 1 -1))))))
 
 (ert-deftest rounded-ui-stacked-minibuffer-spacing ()
   "Keep the minibuffer prompt at the same spacing after a vertical split."

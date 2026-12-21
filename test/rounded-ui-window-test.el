@@ -260,6 +260,33 @@ Restore the window layout before restoring the original mode setting."
                   (should-not (posn-image pos)))))))
         (should-not (window-parameter window 'mode-line-format))))))
 
+(ert-deftest rounded-ui-restored-mode-line-caps ()
+  "Restore caps after a custom mode line, including a wrapped standard format."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((standard (copy-tree mode-line-format)))
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (let* ((height (window-mode-line-height))
+               (bar (propertize " " 'display `(space :height (,(+ height 6))))))
+          (dolist (restored (list (list standard) standard))
+            (setq-local mode-line-format (list "" bar standard))
+            (force-mode-line-update)
+            (rounded-ui-test--wait-for-layout)
+            (should (> (window-mode-line-height) height))
+            (should-not (window-parameter nil 'mode-line-format))
+            (setq-local mode-line-format restored)
+            (force-mode-line-update)
+            (rounded-ui-test--wait-for-layout)
+            (should (= (window-mode-line-height) height))
+            (let ((y (- (window-pixel-height) (window-bottom-divider-width)
+                        (/ (window-mode-line-height) 2))))
+              (dolist (x (list 1 (- (window-pixel-width) 2)))
+                (let ((image (posn-image (posn-at-x-y x y nil t))))
+                  (should (eq (plist-get (cdr image) :type) 'svg)))))))))))
+
 (ert-deftest rounded-ui-inactive-mode-line-caps ()
   "Keep both caps visible when the inactive face matches the buffer."
   (skip-unless (rounded-ui-test--outline-display-p 65 18))

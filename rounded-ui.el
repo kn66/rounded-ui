@@ -634,6 +634,7 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
   (rounded-ui--set-hooks
    rounded-ui-window-mode
    '((rounded-ui--org-edges 85 pre-redisplay-functions)
+     (rounded-ui--check-mode-line 90 pre-redisplay-functions)
      (rounded-ui--inline-sync 90 window-state-change-functions)
      (rounded-ui--theme-changed 90 enable-theme-functions disable-theme-functions)))
   (if rounded-ui-window-mode

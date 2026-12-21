@@ -183,11 +183,15 @@ Save the original string on the fringe marks for removal when MARKS is nil."
   "Return the dimensions and colors for WINDOW's mode line on BG with BORDER."
   (let* ((frame (window-frame window))
          (char-width (frame-char-width frame))
-         (height (window-mode-line-height window))
-         (radius (min rounded-ui-mode-line-radius (/ height 2)))
          (face (if (or (eq window (frame-selected-window frame))
                        (not mode-line-in-non-selected-windows))
-                   'mode-line-active 'mode-line-inactive)))
+                   'mode-line-active 'mode-line-inactive))
+         ;; The last displayed height can still include a package's tall icon.
+         (box (face-attribute face :box frame 'default))
+         (line (if (consp box) (or (plist-get box :line-width) 1) (if box 1 0)))
+         (height (+ (window-font-height window face)
+                    (* 2 (max 0 (if (consp line) (cdr line) line)))))
+         (radius (min rounded-ui-mode-line-radius (/ height 2))))
     (when (and (> radius 0) (>= width (+ (* 2 radius) char-width)))
       (let ((fill (rounded-ui--svg-color (face-background face frame 'default) frame))
             (stroke (and (eq face 'mode-line-inactive) border)))
@@ -233,6 +237,15 @@ RESTYLE overrides field backgrounds and straight rules when necessary."
     ;; Let it take effect on the very next redisplay.
     (list (list param param edge))))
 
+(defvar rounded-ui--mode-line-formats (make-hash-table :test 'eq :weakness 'key)
+  "Mode line format last seen in each window.")
+
+(defun rounded-ui--check-mode-line (window)
+  "Request layout after WINDOW displays a different mode line."
+  (unless (eq mode-line-format (gethash window rounded-ui--mode-line-formats))
+    (puthash window mode-line-format rounded-ui--mode-line-formats)
+    (set-frame-window-state-change (window-frame window) t)))
+
 (defun rounded-ui--inline-window (window bg)
   "Decorate free lines and the standard mode line in WINDOW on BG."
   (let* ((old (gethash window rounded-ui--inline-lines))
@@ -251,7 +264,8 @@ RESTYLE overrides field backgrounds and straight rules when necessary."
       (let* ((value (buffer-local-value param (window-buffer window)))
              (capsule (and eligible (eq param 'mode-line-format)
                            rounded-ui-mode-line-radius
-                           value (equal value rounded-ui--standard-mode-line)
+                           (or (equal value rounded-ui--standard-mode-line)
+                               (equal value (list rounded-ui--standard-mode-line)))
                            (rounded-ui--capsule-key window width bg border)))
              (key (or capsule (and (not value) edge-key)))
              (entry (assq param old))
@@ -355,6 +369,7 @@ RESTYLE overrides field backgrounds and straight rules when necessary."
                  (when (eq format (window-parameter window param))
                    (set-window-parameter window param nil)))))
            rounded-ui--inline-lines)
+  (clrhash rounded-ui--mode-line-formats)
   (clrhash rounded-ui--inline-lines)
   (clrhash rounded-ui--inline-cache)
   (rounded-ui--sync-prefixes nil)

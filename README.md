@@ -4,8 +4,7 @@ Add rounded SVG borders to Emacs. Choose either global mode or use both.
 
 - `rounded-ui-mode` frames the active minibuffer and single-window popups
   such as Corfu. It also rounds the selected tab when the tab bar is visible.
-- `rounded-ui-window-mode` draws an outline around each ordinary window.
-  It reserves space for the outline outside the window.
+- `rounded-ui-window-mode` decorates ordinary windows with rounded edges.
 
 ![Rounded borders around the minibuffer and child frames](preview.png)
 
@@ -81,6 +80,9 @@ The border uses the existing margins. On a side without a margin, the
 mode reserves one character column inside the frame. In narrow popups,
 long candidates may be truncated and documentation may wrap differently.
 Fringe widths stay intact so Corfu can display its scrollbar.
+The vertical borders use the background of a one-pixel-wide character
+in each margin. They follow the height of each row without adding space
+between candidates.
 
 The corners use elliptical arcs. Changing their horizontal radius leaves
 the top and bottom edges at 4 px each, or less for small fonts. When text
@@ -114,43 +116,19 @@ mode tries the default background, then a subtle foreground tint.
 
 ## Rounded windows
 
-`rounded-ui-window-mode` draws a one-pixel outline around the header,
-fringes, margins, line numbers, text and mode line. It leaves buffer
-contents, overlays and cursor movement alone.
+When the header line is free, `rounded-ui-window-mode` draws an SVG
+edge with rounded corners at the top of the window. The bottom edge
+appears only when the mode line is free. Each edge uses up to 20 pixels
+of vertical space. Side windows and very small windows skip these edges.
 
-The mode widens the frame's internal border and dividers, leaving less
-space for text. Disabling it releases all outline frames and restores the
-previous border widths and face colors. It preserves changes you or a
-theme made to these settings while the mode was active.
+The sides use repeating bitmaps in fringes 1 to 16 pixels wide. The mode
+sets `line-prefix` only when it is empty and uses `wrap-prefix` only
+when that is also empty. Existing prefixes such as Org indentation and
+other fringe indicators can leave gaps. A buffer shared with a popup,
+a side window or a window with different fringe widths skips the sides.
 
-### Popups and window edges
-
-Each outline uses four narrow child frames called strips. They reuse
-their SVG images while you type or scroll. When a popup crosses an edge,
-the mode splits the strip around it. Each window can display up to six
-strips. If several popups require more, the shortest pieces are omitted.
-
-### Frame reuse and memory
-
-Each parent frame keeps a shared pool of up to six spare strips by
-default. Emacs creates them one at a time while idle. Closing a window
-or popup returns unused strips to the pool.
-
-When you switch tabs, the mode reassigns outlines before redisplay.
-It can retain up to 16 additional strips per parent frame for larger
-saved layouts. The largest layout determines the reserve. Closing that
-tab releases any excess strips.
-
-On PGTK, initial setup and splits that exhaust the pool can take longer.
-Input postpones the next allocation, but creating a frame can briefly
-delay a keystroke.
-
-To reduce memory use, choose one of these settings before enabling the mode.
-
-- Set `rounded-ui-window-tab-cache-limit` to `0` to keep only the regular
-  pool.
-- Set `rounded-ui-window-prewarm-count` to `0` to disable both the pool
-  and the tab reserve. Each window can still reuse its own popup fragments.
+The mode leaves divider colors and widths alone. It creates no child
+frames, overlays or idle timers.
 
 ## Customization
 
@@ -175,20 +153,6 @@ The popup radius stays below one character width.
 | Option | Default | Effect |
 | --- | --- | --- |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
-| `rounded-ui-window-padding-x` | `9` | Left and right padding |
-| `rounded-ui-window-padding-y` | `11` | Top and bottom padding |
-| `rounded-ui-window-gap` | `6` | Minimum gap between outlines |
-
-Both padding values and the gap have a minimum of 3 px.
-
-### Spare frames
-
-| Option | Default | Effect |
-| --- | --- | --- |
-| `rounded-ui-window-prewarm-count` | `6` | Spare strips per parent frame |
-| `rounded-ui-window-tab-cache-limit` | `16` | Extra strips for larger tabs |
-| `rounded-ui-window-prewarm-delay` | `0.5` | Idle seconds before creation |
-| `rounded-ui-window-prewarm-interval` | `0.2` | Minimum interval in seconds |
 
 ### Colors
 
@@ -196,13 +160,12 @@ Both padding values and the gap have a minimum of 3 px.
 | --- | --- | --- |
 | `rounded-ui-border` | Foreground | `minibuffer-prompt` |
 | `rounded-ui-window-border-active` | Foreground | `minibuffer-prompt` |
+| `rounded-ui-window-side` | Foreground | `shadow` |
 | `rounded-ui-window-border-inactive` | Foreground | Blend of default colors |
-| `rounded-ui-window-background` | Background | `default` |
 
 `rounded-ui-border` colors the minibuffer and popup borders. The inactive
 window outline mixes 25% of the default foreground with 75% of the default
-background. Set its foreground to override the blend. The background of
-`rounded-ui-window-background` colors the outer border and dividers.
+background. Set its foreground to override the blend.
 
 ## Display limitations
 
@@ -211,8 +174,8 @@ background. Set its foreground to override the blend. The background of
   widths. Custom completion overlays can leave gaps.
 - **Popup colors.** Corners use the parent frame's background color. It may
   differ from text or translucent backgrounds behind the popup.
-- **Popup edges.** Fixed-height SVG strips can leave gaps when line heights
-  vary. Fringes wider than 16 px can leave gaps at the top and bottom.
+- **Popup edges.** Fringes wider than 16 px can leave gaps at the top
+  and bottom.
 - **Popup placement.** Stacked popups can overlap near the top of the parent
   frame if they exceed its height. Borders near frame edges may be clipped.
 
@@ -226,7 +189,7 @@ keep all four files together in a directory on your `load-path`.
 | [rounded-ui.el](rounded-ui.el) | Global modes, minibuffers and popups |
 | [rounded-ui-render.el](rounded-ui-render.el) | SVG borders and margins |
 | [rounded-ui-tab.el](rounded-ui-tab.el) | Tab sizing and decoration |
-| [rounded-ui-window.el](rounded-ui-window.el) | Outlines and frame reuse |
+| [rounded-ui-window.el](rounded-ui-window.el) | SVG edges and fringe bitmaps |
 
 ## Running the tests
 

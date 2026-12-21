@@ -39,9 +39,8 @@
 
 (defun rounded-ui--popup-window (frame)
   "Return the live root window of FRAME if it is a visible popup.
-Exclude outline strips, minibuffers and frames with split windows."
+Exclude minibuffers and frames with split windows."
   (when (and (frame-parent frame)
-             (not (frame-parameter frame 'rounded-ui-strip))
              (eq t (frame-visible-p frame)))
     (let ((window (frame-root-window frame)))
       (and (window-live-p window) (not (window-minibuffer-p window)) window))))
@@ -68,10 +67,9 @@ Return COLOR unchanged if Emacs cannot resolve it."
 (cl-defstruct rounded-ui--geometry
   "Pixel dimensions and colors used to draw a window border.
 Padding is the width of each margin.  Shift aligns the left border
-with the character grid.  Trim removes pixels from the top edge to
-compensate for a divider above the minibuffer."
+with the character grid."
   body-width padding line-height color background outer-background
-  inset edge-height popup (shift 0) (trim 0) radius window-width)
+  inset edge-height popup (shift 0) radius window-width)
 
 ;;;; Dimensions
 
@@ -87,14 +85,6 @@ compensate for a divider above the minibuffer."
   "Return horizontal padding for line HEIGHT and corner RADIUS in pixels."
   (max (1+ radius) (or rounded-ui-padding (round (* 0.55 height)))))
 
-(defun rounded-ui--row-height (geometry part)
-  "Return the height in pixels of PART of the border in GEOMETRY."
-  (pcase-exhaustive part
-    ('top (- (rounded-ui--geometry-edge-height geometry)
-             (rounded-ui--geometry-trim geometry)))
-    ('side (rounded-ui--geometry-line-height geometry))
-    ((or 'bottom 'footer) (rounded-ui--geometry-edge-height geometry))))
-
 ;;;; SVG tiles
 
 (defun rounded-ui--svg-view (x y width height)
@@ -106,24 +96,23 @@ compensate for a divider above the minibuffer."
 The footer spans the full window width.  MASK makes the inset transparent."
   (pcase-let* (((cl-struct rounded-ui--geometry
                            body-width padding color background outer-background
-                           radius popup trim inset window-width)
+                           radius popup inset window-width)
                 geometry)
-               (height (rounded-ui--row-height geometry part))
-               (y (pcase part ('top 0) ('side height) (_ (* 2 height))))
+               (height (rounded-ui--geometry-edge-height geometry))
+               (y (if (eq part 'top) 0 (* 2 height)))
                (outline-width (if (eq part 'footer) window-width
                                 (+ body-width (* 2 padding))))
-               (offset (if (eq part 'top) (- inset trim) inset))
-               (corner (min radius (- height offset 1)))
+               (corner (min radius (- height inset 1)))
                (svg (rounded-ui--svg-view x y width height)))
     (unless mask
       (svg-rectangle svg x y width height :fill outer-background))
-    (svg-rectangle svg 0.5 (+ offset 0.5) (1- outline-width)
-                   (- (* 3 height) (* offset 2) 1)
+    (svg-rectangle svg 0.5 (+ inset 0.5) (1- outline-width)
+                   (- (* 3 height) (* inset 2) 1)
                    :rx (if popup radius corner)
                    :ry (if popup (min radius (- height 0.5)) corner)
                    :fill (if mask "none" background)
                    :stroke color :stroke-width 1)
-    (svg-image svg :ascent (if (or mask (eq part 'side)) 'center 100)
+    (svg-image svg :ascent (if mask 'center 100)
                :mask (and mask 'heuristic) :scale 1)))
 
 ;;;; Margin glyphs
@@ -157,7 +146,10 @@ SHIFT adds space before the left border, in pixels."
                 (rounded-ui--margin area
                                     `(space :width (,width) :height (1))))))
     ;; Emacs extends a glyph's background to the full row height.
-    (let* ((stroke (propertize " " 'face (list :height 1 :background color)))
+    ;; A 0.1pt face can round to zero on Windows and use the default
+    ;; font size.  A two-pixel font gives a one-pixel monospace advance.
+    (let* ((stroke (propertize " " 'face (list :font (font-spec :size 2)
+                                               :background color)))
            (left (rounded-ui--margin 'left-margin stroke))
            (offset (space 'left-margin shift))
            (gap (1- padding)))
@@ -181,23 +173,21 @@ SHIFT adds space before the left border, in pixels."
   "Return the display string for PART of the border in GEOMETRY.
 PART is `top', `side' or `bottom'."
   (pcase-let* (((cl-struct rounded-ui--geometry
-                           body-width padding color popup shift inset trim)
+                           body-width padding color popup shift inset)
                 geometry)
-               (side (eq part 'side))
-               (mask (pcase part
-                       ('top (and (zerop trim) (> inset 0)))
-                       ('bottom (> inset 0)))))
-    (if (and side (not popup))
+               (mask (and (not (eq part 'side)) (> inset 0))))
+    ;; Centering a line-sized SVG can increase the row's ascent or
+    ;; descent, leaving gaps and pushing the bottom edge out of view.
+    (if (eq part 'side)
         (rounded-ui--sides padding color shift)
       (cl-flet ((tile (x width) (rounded-ui--tile geometry part x width mask)))
         (concat
          (rounded-ui--margin 'left-margin (tile (- shift) (+ shift padding)))
          (rounded-ui--margin 'right-margin
                              (tile (+ padding body-width) padding))
-         (when (and popup (not side))
+         (when popup
            (rounded-ui--popup-fringes part))
          (cond
-          (side nil)
           (mask (rounded-ui--rule geometry part))
           ;; Candidates can pass their faces to overlay strings.
           (t (propertize " " 'display (tile padding body-width)

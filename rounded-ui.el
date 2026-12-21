@@ -338,7 +338,7 @@ Restore the original mode line only while STATE owns its replacement."
       (let* ((top (rounded-ui--row geometry 'top))
              (side (rounded-ui--row geometry 'side))
              (bottom (rounded-ui--row geometry 'bottom))
-             (height (rounded-ui--row-height geometry 'top))
+             (height (rounded-ui--geometry-edge-height geometry))
              (break (propertize "\n" 'line-height (list height)
                                 'face '(:height 1)))
              (rows (list (concat top break side) side bottom)))
@@ -525,10 +525,6 @@ Call with the buffer of WINDOW current."
       (setf (rounded-ui--geometry-body-width geometry) body-width
             (rounded-ui--geometry-window-width geometry)
             (window-pixel-width window))
-      (unless (rounded-ui--geometry-popup geometry)
-        (setf (rounded-ui--geometry-trim geometry)
-              (min (rounded-ui--geometry-inset geometry)
-                   (rounded-ui--extra-divider-height frame))))
       (rounded-ui--redraw window state geometry))))
 
 (defun rounded-ui--redraw (window state geometry)
@@ -624,31 +620,16 @@ Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
 
 ;;;###autoload
 (define-minor-mode rounded-ui-window-mode
-  "Draw an outline outside each ordinary window using child frames.
-This global mode reserves space around windows on graphical frames
-with SVG support.  Disabling it releases the child frames and restores
-only frame parameters and face colors still set by this mode.
+  "Decorate ordinary windows using free header and mode lines and fringes.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
-  (when rounded-ui-window-mode
-    (rounded-ui--remember-popups))
-
   (rounded-ui--set-hooks
    rounded-ui-window-mode
-   '((rounded-ui--tab-selected 0 tab-bar-tab-post-select-functions)
-     (rounded-ui--watch-popups 90 pre-redisplay-functions)
-     (rounded-ui--window-schedule 0
-                                  window-state-change-functions
-                                  tab-bar-tab-pre-close-functions
-                                  after-make-frame-functions
-                                  ;; Wait for PGTK frame teardown to finish.
-                                  after-delete-frame-functions
-                                  enable-theme-functions
-                                  disable-theme-functions)))
-  (rounded-ui--window-sync)
-
-  (unless rounded-ui-window-mode
-    (rounded-ui--restore-window-styles)))
+   '((rounded-ui--inline-sync 90 window-state-change-functions
+                             enable-theme-functions disable-theme-functions)))
+  (if rounded-ui-window-mode
+      (rounded-ui--inline-sync)
+    (rounded-ui--inline-clear)))
 
 ;;;###autoload
 (define-minor-mode rounded-ui-mode
@@ -661,10 +642,8 @@ See `rounded-ui-window-mode' for ordinary window outlines."
   (rounded-ui--set-hooks
    rounded-ui-mode
    '((rounded-ui--reserve-rows 90 minibuffer-setup-hook)
-     (rounded-ui--sync 0
-                       minibuffer-setup-hook
-                       window-state-change-functions
-                       post-command-hook)
+     (rounded-ui--sync 0 minibuffer-setup-hook post-command-hook
+                       window-state-change-functions)
      (rounded-ui--pre-redisplay 0 pre-redisplay-functions)
      (rounded-ui--exit 0 minibuffer-exit-hook)))
 

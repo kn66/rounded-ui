@@ -99,11 +99,11 @@
     (should (= 5 (rounded-ui--radius 22)))
     (should (= 10 (rounded-ui--padding 22 5)))))
 
-(ert-deftest rounded-ui-minibuffer-sides-use-row-backgrounds ()
-  "Paint both minibuffer margins with the border color at either offset."
-  (dolist (shift '(0 8))
+(ert-deftest rounded-ui-sides-use-row-backgrounds ()
+  "Paint both margins with row backgrounds in minibuffers and popups."
+  (pcase-dolist (`(,popup ,shift) '((nil 0) (nil 8) (t 0)))
     (let* ((geometry (make-rounded-ui--geometry
-                      :padding 12 :color "#333" :shift shift))
+                      :popup popup :padding 12 :color "#333" :shift shift))
            (side (rounded-ui--row geometry 'side))
            (strips
             (cl-loop for i below (length side)
@@ -114,6 +114,14 @@
                                               :background)))))
       (should (equal strips '(((margin left-margin) "#333")
                               ((margin right-margin) "#333")))))))
+
+(ert-deftest rounded-ui-minibuffer-stroke-width ()
+  "Both vertical strokes should occupy one pixel on a graphical display."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let ((side (rounded-ui--sides 12 "#333" 0)))
+    (dolist (index (list 0 (1- (length side))))
+      (let ((stroke (cadr (get-text-property index 'display side))))
+        (should (= 1 (string-pixel-width stroke)))))))
 
 (ert-deftest rounded-ui-popup-edges-ignore-candidate-decoration ()
   "Keep candidate text decorations off both popup edges."
@@ -428,6 +436,30 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
        (rounded-ui-mode -1)
        (delete-frame ,frame))))
 
+(ert-deftest rounded-ui-popup-preserves-row-heights ()
+  "Leave room for the inline bottom edge after newline-ended candidates."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 3)
+    (setq-local mode-line-format nil truncate-lines t)
+    (insert "First\nSecond\nThird\n")
+    (goto-char 1)
+    (set-window-buffer window (current-buffer))
+    (let ((window-min-height 1)
+          (height (frame-char-height frame)))
+      (set-frame-height frame (* 3 height) nil t)
+      (redisplay t)
+      (rounded-ui-mode 1)
+      (redisplay t)
+      (let* ((geometry (rounded-ui--measure window))
+             (edge (rounded-ui--geometry-edge-height geometry))
+             (rows (window-lines-pixel-dimensions window)))
+        (should (equal (mapcar #'cdr (seq-take rows 4))
+                       (cl-loop for i from 0 to 3 collect (+ edge (* i height)))))
+        (should (= (+ (cdr (nth 3 rows)) edge) (window-body-height window t)))
+        (should (posn-image
+                 (posn-at-x-y (/ (window-pixel-width window) 2)
+                              (1- (window-body-height window t)) window t)))))))
+
 (ert-deftest rounded-ui-popup ()
   "Grow a full popup for its borders and restore its size on disable."
   (skip-unless (rounded-ui-test--svg-display-p))
@@ -506,10 +538,13 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (let* ((xy (posn-x-y (posn-at-point (point) window)))
              (y (cdr xy)))
         (should (eq (> (car xy) 0) (= i 1)))
-        (should (posn-image (posn-at-x-y 1 y window t)))
-        (should (posn-image
-                 (posn-at-x-y
-                  (1- (window-pixel-width window)) y window t)))))))
+        (dolist (x (list 0 (1- (window-pixel-width window))))
+          (pcase-let ((`(,str . ,index)
+                       (posn-string (posn-at-x-y x y window t))))
+            (should (equal (plist-get (get-text-property index 'face str)
+                                      :background)
+                           (rounded-ui--geometry-color
+                            (rounded-ui--measure window))))))))))
 
 (ert-deftest rounded-ui-preserves-popup-margins ()
   "Add a column only on the side without a margin and restore it on disable."

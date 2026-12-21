@@ -127,12 +127,17 @@ edge with rounded corners at the top of the window. The bottom edge
 appears only when the mode line is free. Each edge uses up to 20 pixels
 of vertical space. Side windows and very small windows skip these edges.
 
-The standard Emacs mode line keeps its theme background and gets rounded
-ends. Inactive mode lines use a one-pixel outline in the color of
-`rounded-ui-window-border-inactive`. Text and mouse bindings stay live.
-Narrow windows can truncate the text to make room for both ends. Custom mode line
-formats are left alone. Set `rounded-ui-mode-line-radius` to `nil` before
-enabling the mode to keep the standard mode line unchanged.
+The mode rounds both ends of standard and custom mode lines. It keeps
+the buffer's `mode-line-format` intact, including segment colors, images
+and mouse bindings. Custom mode lines such as doom-modeline and moody
+need no integration code. A window-specific `mode-line-format` parameter
+takes precedence. Inactive standard mode lines use a one-pixel outline
+in the color of `rounded-ui-window-border-inactive`.
+
+The rounded ends take space on both sides. Narrow windows and formats
+that align text to the full window width can truncate the last fields.
+Set `rounded-ui-mode-line-radius` to `nil` before enabling the mode to
+leave mode lines unchanged.
 
 The sides use repeating bitmaps in fringes 1 to 16 pixels wide. The mode
 sets `line-prefix` only when it is empty and uses `wrap-prefix` only
@@ -174,7 +179,7 @@ The popup radius stays below one character width.
 | --- | --- | --- |
 | `rounded-ui-window-gap` | `6` | Frame padding and window gaps in pixels, or `nil` to keep existing settings |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
-| `rounded-ui-mode-line-radius` | `8` | Standard mode line radius, capped at half its height |
+| `rounded-ui-mode-line-radius` | `8` | Mode line radius, capped at half its height |
 
 ### Colors
 

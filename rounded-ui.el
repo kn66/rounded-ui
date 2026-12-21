@@ -628,7 +628,7 @@ Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
 
 ;;;###autoload
 (define-minor-mode rounded-ui-window-mode
-  "Round standard mode lines and decorate free lines and fringes.
+  "Round mode lines and decorate free lines and fringes.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
   (rounded-ui--set-hooks

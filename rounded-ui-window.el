@@ -78,6 +78,30 @@ If unspecified, mix 25% of the default foreground into the background."
 (defvar rounded-ui--inline-cache (make-hash-table :test 'equal)
   "Recent SVG edges, shared across splits and tab changes.")
 
+(defvar-local rounded-ui--truncate-width nil
+  "Visible columns before truncation, or nil for wrapped lines.")
+
+(defun rounded-ui--check-truncation (_window)
+  "Reserve the right fringe for truncation in any view of this buffer."
+  ;; Prefixes are shared.  Measure before display, since measuring line
+  ;; numbers from a display condition would evaluate the prefix again.
+  (when (gethash (current-buffer) rounded-ui--inline-prefixes)
+    (let (width)
+      (dolist (window (get-buffer-window-list nil 'no-minibuf 'visible))
+        (when (or truncate-lines (truncated-partial-width-window-p window))
+          (let ((columns (window-max-chars-per-line window)))
+            (setq width (if width (min width columns) columns)))))
+      (setq rounded-ui--truncate-width width))))
+
+(defun rounded-ui--right-rule-p (pos)
+  "Yield the right fringe to Emacs on truncated lines starting at POS."
+  (or (not rounded-ui--truncate-width)
+      (and (> rounded-ui--truncate-width 0)
+           (save-excursion
+             (goto-char pos)
+             (<= (move-to-column (1+ rounded-ui--truncate-width))
+                 rounded-ui--truncate-width)))))
+
 (defun rounded-ui--inline-bitmap (area width)
   "Return a repeating one-pixel stroke at the outer edge of AREA."
   (when (and width (<= 1 width 16))
@@ -86,7 +110,11 @@ If unspecified, mix 25% of the default foreground into the background."
         (define-fringe-bitmap name
           (vector (if (eq area 'left-fringe) (ash 1 (1- width)) 1))
           1 width '(top t)))
-      (propertize " " 'display (list area name 'rounded-ui-window-side)))))
+      (let ((rule (list area name 'rounded-ui-window-side)))
+        (propertize " " 'display
+                    (if (eq area 'right-fringe)
+                        `((when (rounded-ui--right-rule-p buffer-position) ,@rule) "")
+                      rule))))))
 
 (defvar-local rounded-ui--org-view nil
   "Last visible Org range and modification tick decorated in this buffer.")
@@ -131,6 +159,7 @@ Save the original string on the fringe marks for removal when MARKS is nil."
   "Restore BUFFER's prefixes only while they still match ENTRY."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
+      (kill-local-variable 'rounded-ui--truncate-width)
       (face-remap-remove-relative (nth 4 entry))
       (when rounded-ui--org-view
         (save-restriction

@@ -104,6 +104,62 @@ Restore the window layout before restoring the original mode setting."
         (should (equal line-prefix "New "))
         (should (equal wrap-prefix "Wrap "))))))
 
+(ert-deftest rounded-ui-inactive-border-colors ()
+  "Match both fringe rules to the inactive top edge in a shared buffer."
+  (skip-unless (rounded-ui-test--outline-display-p 65))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (set-window-fringes nil 8 8)
+      (let* ((other (split-window-right))
+             (frame (selected-frame))
+             (face 'rounded-ui-window-border-inactive)
+             (original (face-attribute face :foreground frame)))
+        (unwind-protect
+            (progn
+              (rounded-ui-window-mode 1)
+              (dolist (color '(unspecified "#306090"))
+                (set-face-attribute face frame :foreground color)
+                (set-frame-window-state-change frame t)
+                (rounded-ui-test--wait-for-layout)
+                (let* ((pos (posn-at-x-y 2 2 other t))
+                       (svg (plist-get (cdr (posn-image pos)) :data)))
+                  (should (string-match "stroke=\"\\(#[[:xdigit:]]+\\)\"" svg))
+                  (let ((stroke (match-string 1 svg)))
+                    (dotimes (i 2)
+                      (let ((side (nth 2 (get-text-property i 'display line-prefix))))
+                        (should (zerop (color-distance
+                                        (face-foreground side frame t) stroke)))))))))
+          (set-face-attribute face frame :foreground original))))))
+
+(ert-deftest rounded-ui-active-border-color ()
+  "The selected window looks the same with matching explicit side colors."
+  (skip-unless (and (rounded-ui-test--outline-display-p 65)
+                    (fboundp 'x-export-frames)))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format nil cursor-type nil)
+      (insert "Fringe sample\n")
+      (set-window-fringes nil 8 8)
+      (let* ((frame (selected-frame))
+             (side 'rounded-ui-window-side)
+             (original (face-attribute side :foreground frame))
+             (active (face-foreground 'rounded-ui-window-border-active frame 'default))
+             (remaps (copy-tree face-remapping-alist)))
+        (unwind-protect
+            (progn
+              (set-face-attribute side frame :foreground 'unspecified)
+              (rounded-ui-window-mode 1)
+              (rounded-ui-test--wait-for-layout)
+              (let ((drawn (x-export-frames frame 'png)))
+                (set-face-foreground side active frame)
+                (rounded-ui-test--wait-for-layout)
+                (should (equal drawn (x-export-frames frame 'png))))
+              (rounded-ui-window-mode -1)
+              (should (equal remaps face-remapping-alist)))
+          (set-face-attribute side frame :foreground original))))))
+
 (ert-deftest rounded-ui-inline-shared-fringes ()
   "Skip incompatible fringes until both views can use the same prefix."
   (skip-unless (rounded-ui-test--outline-display-p 65))

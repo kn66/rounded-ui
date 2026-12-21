@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'color)
+(require 'face-remap)
 (require 'svg)
 (require 'rounded-ui-render)
 
@@ -40,32 +41,39 @@ The bottom divider also separates the last window from the minibuffer."
 If unspecified, mix 25% of the default foreground into the background."
   :group 'rounded-ui)
 
-(defun rounded-ui--window-border-color (window)
-  "Return the SVG outline color for WINDOW.
-Use the active face for the selected window of each frame.  If the
-inactive face has no foreground, blend the default face colors."
-  (let* ((frame (window-frame window))
-         (color (if (eq window (frame-selected-window frame))
-                    (face-foreground
-                     'rounded-ui-window-border-active frame 'default)
-                  (face-foreground
-                   'rounded-ui-window-border-inactive frame t))))
-    (if color
-        (rounded-ui--svg-color color frame)
-      (rounded-ui--rgb-hex
-       (color-blend (color-name-to-rgb (face-foreground 'default frame) frame)
+(unless (facep 'rounded-ui--inactive-outline)
+  (make-face 'rounded-ui--inactive-outline))
+
+(defun rounded-ui--sync-side-color (frame)
+  "Resolve the inactive SVG and fringe color for FRAME."
+  (let* ((fg (face-foreground 'rounded-ui-window-border-inactive frame t))
+         (color (if fg
+                    (rounded-ui--svg-color fg frame)
+                  (rounded-ui--rgb-hex
+                   (color-blend
+                    (color-name-to-rgb (face-foreground 'default frame) frame)
                     (color-name-to-rgb (face-background 'default frame) frame)
                     0.25)))))
+    (unless (equal color (face-foreground 'rounded-ui--inactive-outline frame))
+      (set-face-foreground 'rounded-ui--inactive-outline color frame))))
+
+(defun rounded-ui--window-border-color (window)
+  "Return the SVG outline color for WINDOW."
+  (let ((frame (window-frame window)))
+    (if (eq window (frame-selected-window frame))
+        (rounded-ui--svg-color
+         (face-foreground 'rounded-ui-window-border-active frame 'default) frame)
+      (face-foreground 'rounded-ui--inactive-outline frame))))
 
 (defvar rounded-ui--inline-lines (make-hash-table :test 'eq :weakness 'key)
   "Window to installed (PARAMETER KEY FORMAT) records.")
 
-(defface rounded-ui-window-side '((t :inherit shadow))
+(defface rounded-ui-window-side '((t :inherit rounded-ui--inactive-outline))
   "Thin vertical rules in fringes."
   :group 'rounded-ui)
 
 (defvar rounded-ui--inline-prefixes (make-hash-table :test 'eq)
-  "Buffer to (LAYOUT PREFIX LINE-STATE WRAP-STATE) records.")
+  "Buffer to (LAYOUT PREFIX LINE-STATE WRAP-STATE REMAP-COOKIE) records.")
 
 (defvar rounded-ui--inline-cache (make-hash-table :test 'equal)
   "Recent SVG edges, shared across splits and tab changes.")
@@ -123,6 +131,7 @@ Save the original string on the fringe marks for removal when MARKS is nil."
   "Restore BUFFER's prefixes only while they still match ENTRY."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
+      (face-remap-remove-relative (nth 4 entry))
       (when rounded-ui--org-view
         (save-restriction
           (widen)
@@ -151,7 +160,11 @@ Save the original string on the fringe marks for removal when MARKS is nil."
               (puthash buffer (list layout prefix
                                     (buffer-local-set-state line-prefix prefix)
                                     (unless wrap-prefix
-                                      (buffer-local-set-state wrap-prefix prefix)))
+                                      (buffer-local-set-state wrap-prefix prefix))
+                                    (face-remap-add-relative
+                                     'rounded-ui--inactive-outline
+                                     '(:filtered (:window rounded-ui-active t)
+                                                 rounded-ui-window-border-active)))
                        rounded-ui--inline-prefixes))))))))
 
 (defun rounded-ui--inline-edge (width left right radius bg color bottom)
@@ -353,7 +366,11 @@ STYLE is `custom', `standard' or `restyle' for standard fields with rules."
       (let ((bg (and (rounded-ui--outline-parent-p frame)
                      (rounded-ui--svg-color (face-background 'default frame) frame))))
         (rounded-ui--sync-gap frame bg)
+        (when bg (rounded-ui--sync-side-color frame))
         (dolist (window (window-list frame 'no-minibuf))
+          (let ((active (and bg (eq window (frame-selected-window frame)))))
+            (unless (eq active (window-parameter window 'rounded-ui-active))
+              (set-window-parameter window 'rounded-ui-active active)))
           (when bg (rounded-ui--inline-window window bg))
           ;; Prefixes are buffer-local, so every view must agree.
           (let* ((buffer (window-buffer window))
@@ -380,6 +397,11 @@ STYLE is `custom', `standard' or `restyle' for standard fields with rules."
                  (when (eq format (window-parameter window param))
                    (set-window-parameter window param nil)))))
            rounded-ui--inline-lines)
+  (maphash (lambda (window _format)
+             (when (and (window-live-p window)
+                        (window-parameter window 'rounded-ui-active))
+               (set-window-parameter window 'rounded-ui-active nil)))
+           rounded-ui--mode-line-formats)
   (clrhash rounded-ui--mode-line-formats)
   (clrhash rounded-ui--inline-lines)
   (clrhash rounded-ui--inline-cache)

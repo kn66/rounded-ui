@@ -187,12 +187,14 @@ The popup radius stays below one character width.
 | --- | --- | --- |
 | `rounded-ui-border` | Foreground | `minibuffer-prompt` |
 | `rounded-ui-window-border-active` | Foreground | `minibuffer-prompt` |
-| `rounded-ui-window-side` | Foreground | `shadow` |
+| `rounded-ui-window-side` | Foreground | Current window border color |
 | `rounded-ui-window-border-inactive` | Foreground | Blend of default colors |
 
 `rounded-ui-border` colors the minibuffer and popup borders. The inactive
 window outline mixes 25% of the default foreground with 75% of the default
-background. Set its foreground to override the blend.
+background. The vertical rules follow each window's border color, even when two
+windows show the same buffer. Set
+`rounded-ui-window-side` to give the vertical rules a separate foreground.
 
 ## Display limitations
 

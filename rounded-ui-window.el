@@ -26,7 +26,7 @@ The bottom divider also separates the last window from the minibuffer."
   "Outer corner radius in pixels for ordinary windows."
   :type 'natnum :group 'rounded-ui)
 
-(defcustom rounded-ui-mode-line-radius 12
+(defcustom rounded-ui-mode-line-radius 8
   "Corner radius for the standard mode line, or nil to leave it alone."
   :type '(choice (const :tag "Disabled" nil) natnum)
   :group 'rounded-ui)

@@ -143,10 +143,11 @@ The sides use repeating bitmaps in fringes 1 to 16 pixels wide. The mode
 sets `line-prefix` only when it is empty and uses `wrap-prefix` only
 when that is also empty. With `org-indent-mode`, the mode adds fringe
 marks to Org's line and wrap prefixes without changing the indentation.
-On truncated lines, the right edge yields to Emacs's truncation indicator.
-When several windows show the same buffer, the narrowest truncating view
-determines where the right edge can appear. Other prefixes and fringe
-indicators can also leave gaps. A buffer shared with a popup,
+Both edges yield to Emacs's truncation arrows. Windows showing the same
+buffer share their prefixes. Horizontal scrolling in one view can hide
+the left edge in the others. The narrowest truncating view determines
+where the right edge can appear. Other prefixes and fringe indicators
+can also leave gaps. A buffer shared with a popup,
 a side window or a window with different fringe widths skips the sides.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,

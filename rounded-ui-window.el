@@ -81,17 +81,28 @@ If unspecified, mix 25% of the default foreground into the background."
 (defvar-local rounded-ui--truncate-width nil
   "Visible columns before truncation, or nil for wrapped lines.")
 
+(defvar-local rounded-ui--prefix-windows nil
+  "Visible windows sharing this buffer's fringe rules.")
+
 (defun rounded-ui--check-truncation (_window)
-  "Reserve the right fringe for truncation in any view of this buffer."
+  "Reserve the fringes for truncation in any view of this buffer."
   ;; Prefixes are shared.  Measure before display, since measuring line
   ;; numbers from a display condition would evaluate the prefix again.
   (when (gethash (current-buffer) rounded-ui--inline-prefixes)
+    (setq rounded-ui--prefix-windows (get-buffer-window-list nil 'no-minibuf 'visible))
     (let (width)
-      (dolist (window (get-buffer-window-list nil 'no-minibuf 'visible))
+      (dolist (window rounded-ui--prefix-windows)
         (when (or truncate-lines (truncated-partial-width-window-p window))
           (let ((columns (window-max-chars-per-line window)))
             (setq width (if width (min width columns) columns)))))
       (setq rounded-ui--truncate-width width))))
+
+(defun rounded-ui--left-rule-p ()
+  "Yield the left fringe when Emacs scrolls horizontally during redisplay."
+  (cl-loop for window in rounded-ui--prefix-windows
+           never (and (window-live-p window)
+                      (eq (window-buffer window) (current-buffer))
+                      (> (window-hscroll window) 0))))
 
 (defun rounded-ui--right-rule-p (pos)
   "Yield the right fringe to Emacs on truncated lines starting at POS."
@@ -110,11 +121,11 @@ If unspecified, mix 25% of the default foreground into the background."
         (define-fringe-bitmap name
           (vector (if (eq area 'left-fringe) (ash 1 (1- width)) 1))
           1 width '(top t)))
-      (let ((rule (list area name 'rounded-ui-window-side)))
+      (let ((condition (if (eq area 'right-fringe)
+                           '(rounded-ui--right-rule-p buffer-position)
+                         '(rounded-ui--left-rule-p))))
         (propertize " " 'display
-                    (if (eq area 'right-fringe)
-                        `((when (rounded-ui--right-rule-p buffer-position) ,@rule) "")
-                      rule))))))
+                    `((when ,condition ,area ,name rounded-ui-window-side) ""))))))
 
 (defvar-local rounded-ui--org-view nil
   "Last visible Org range and modification tick decorated in this buffer.")
@@ -160,6 +171,7 @@ Save the original string on the fringe marks for removal when MARKS is nil."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (kill-local-variable 'rounded-ui--truncate-width)
+      (kill-local-variable 'rounded-ui--prefix-windows)
       (face-remap-remove-relative (nth 4 entry))
       (when rounded-ui--org-view
         (save-restriction

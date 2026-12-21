@@ -107,6 +107,33 @@ Restore the window layout before restoring the original mode setting."
         (rounded-ui-test--wait-for-layout)
         (should (eq (cadr (fringe-bitmaps-at-pos start)) 'right-arrow))))))
 
+(ert-deftest rounded-ui-horizontal-scroll-arrows ()
+  "Show native arrows as typing scrolls an ordinary line horizontally."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (set-window-fringes nil 8 8)
+      (setq-local truncate-lines t display-line-numbers t)
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (let ((width (window-max-chars-per-line))
+            (auto-hscroll-mode t))
+        (insert (make-string (+ width 2) ?j))
+        (rounded-ui-test--wait-for-layout)
+        (should (> (window-hscroll) 0))
+        (should (eq (car (fringe-bitmaps-at-pos (point))) 'left-arrow))
+        (insert (make-string width ?j))
+        (goto-char width)
+        (set-window-hscroll nil (/ width 2))
+        (rounded-ui-test--wait-for-layout)
+        (should (equal (fringe-bitmaps-at-pos (point)) '(left-arrow right-arrow nil)))
+        (goto-char (point-min))
+        (set-window-hscroll nil 0)
+        (rounded-ui-test--wait-for-layout)
+        (should (equal (fringe-bitmaps-at-pos (point))
+                       '(rounded-ui-left-fringe-8 right-arrow nil)))))))
+
 (ert-deftest rounded-ui-inline-prefix-ownership ()
   "Respect existing and newly installed prefixes and restore on buffer switch."
   (skip-unless (rounded-ui-test--outline-display-p))

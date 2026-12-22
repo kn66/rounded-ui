@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Draw SVG edges in vacant window lines and vertical rules in fringes.
+;; Draw SVG edges in vacant window lines and vertical rules in margins.
 ;; Round mode lines while preserving custom formats and prefixes.
 ;; The entry point in rounded-ui.el manages the global mode and hooks.
 
@@ -45,7 +45,7 @@ If unspecified, mix 25% of the default foreground into the background."
   (make-face 'rounded-ui--inactive-outline))
 
 (defun rounded-ui--sync-side-color (frame)
-  "Resolve the inactive SVG and fringe color for FRAME."
+  "Resolve the inactive SVG and margin color for FRAME."
   (let* ((fg (face-foreground 'rounded-ui-window-border-inactive frame t))
          (color (if fg
                     (rounded-ui--svg-color fg frame)
@@ -69,7 +69,7 @@ If unspecified, mix 25% of the default foreground into the background."
   "Window to installed (PARAMETER KEY FORMAT) records.")
 
 (defface rounded-ui-window-side '((t :inherit rounded-ui--inactive-outline))
-  "Thin vertical rules in fringes."
+  "Thin vertical rules in margins."
   :group 'rounded-ui)
 
 (defvar rounded-ui--inline-prefixes (make-hash-table :test 'eq)
@@ -78,61 +78,50 @@ If unspecified, mix 25% of the default foreground into the background."
 (defvar rounded-ui--inline-cache (make-hash-table :test 'equal)
   "Recent SVG edges, shared across splits and tab changes.")
 
-(defvar-local rounded-ui--truncate-width nil
-  "Visible columns before truncation, or nil for wrapped lines.")
+(defvar rounded-ui--side-margins (make-hash-table :test 'eq :weakness 'key)
+  "Windows with reserved margins, mapped to their original fringe settings.")
 
-(defvar-local rounded-ui--prefix-windows nil
-  "Visible windows sharing this buffer's fringe rules.")
+(defun rounded-ui--inherit-margins (split &optional window &rest args)
+  "Track margins copied by SPLIT from WINDOW into a new window."
+  (let* ((source (or window (selected-window)))
+         (saved (gethash source rounded-ui--side-margins))
+         (new (apply split window args)))
+    (when (and saved (window-live-p new)
+               (equal (window-margins new) '(1 . 1)))
+      (puthash new saved rounded-ui--side-margins))
+    new))
 
-(defun rounded-ui--check-truncation (_window)
-  "Reserve the fringes for truncation in any view of this buffer."
-  ;; Prefixes are shared.  Measure before display, since measuring line
-  ;; numbers from a display condition would evaluate the prefix again.
-  (when (gethash (current-buffer) rounded-ui--inline-prefixes)
-    (setq rounded-ui--prefix-windows (get-buffer-window-list nil 'no-minibuf 'visible))
-    (let (width)
-      (dolist (window rounded-ui--prefix-windows)
-        (when (or truncate-lines (truncated-partial-width-window-p window))
-          (let ((columns (window-max-chars-per-line window)))
-            (setq width (if width (min width columns) columns)))))
-      (setq rounded-ui--truncate-width width))))
+(defun rounded-ui--release-margins (window saved)
+  "Release our columns in WINDOW and restore SAVED fringe placement."
+  (remhash window rounded-ui--side-margins)
+  (when (window-live-p window)
+    (when (equal (window-margins window) '(1 . 1))
+      (set-window-margins window nil nil))
+    (pcase-let ((`(,left ,right ,outside ,persistent) saved))
+      (when (and outside (equal (window-fringes window)
+                                (list left right nil persistent)))
+        (apply #'set-window-fringes window saved)))))
 
-(defun rounded-ui--left-rule-p ()
-  "Yield the left fringe when Emacs scrolls horizontally during redisplay."
-  (cl-loop for window in rounded-ui--prefix-windows
-           never (and (window-live-p window)
-                      (eq (window-buffer window) (current-buffer))
-                      (> (window-hscroll window) 0))))
-
-(defun rounded-ui--right-rule-p (pos)
-  "Yield the right fringe to Emacs on truncated lines starting at POS."
-  (or (not rounded-ui--truncate-width)
-      (and (> rounded-ui--truncate-width 0)
-           (save-excursion
-             (goto-char pos)
-             (<= (move-to-column (1+ rounded-ui--truncate-width))
-                 rounded-ui--truncate-width)))))
-
-(defun rounded-ui--inline-bitmap (area width)
-  "Return a repeating one-pixel stroke at the outer edge of AREA."
-  (when (and width (<= 1 width 16))
-    (let ((name (intern (format "rounded-ui-%s-%d" area width))))
-      (unless (fringe-bitmap-p name)
-        (define-fringe-bitmap name
-          (vector (if (eq area 'left-fringe) (ash 1 (1- width)) 1))
-          1 width '(top t)))
-      (let ((condition (if (eq area 'right-fringe)
-                           '(rounded-ui--right-rule-p buffer-position)
-                         '(rounded-ui--left-rule-p))))
-        (propertize " " 'display
-                    `((when ,condition ,area ,name rounded-ui-window-side) ""))))))
+(defun rounded-ui--reserve-margins (window)
+  "Use one empty column at each outer edge of WINDOW for vertical rules."
+  (let ((saved (gethash window rounded-ui--side-margins)))
+    (when (and saved (not (equal (window-margins window) '(1 . 1))))
+      (rounded-ui--release-margins window saved))
+    (or (gethash window rounded-ui--side-margins)
+        (when (and (equal (window-margins window) '(nil . nil))
+                   (set-window-margins window 1 1))
+          (pcase-let ((`(,left ,right ,outside ,persistent) (window-fringes window)))
+            (when outside
+              (set-window-fringes window left right nil persistent))
+            (puthash window (list left right outside persistent)
+                     rounded-ui--side-margins))))))
 
 (defvar-local rounded-ui--org-view nil
   "Last visible Org range and modification tick decorated in this buffer.")
 
 (defun rounded-ui--org-prefix (value marks)
   "Return a replacement for Org prefix VALUE, or nil to leave it alone.
-Save the original string on the fringe marks for removal when MARKS is nil."
+Save the original string on the margin marks for removal when MARKS is nil."
   (when (stringp value)
     (cond
      ((null marks) (get-text-property 0 'rounded-ui-original value))
@@ -170,8 +159,6 @@ Save the original string on the fringe marks for removal when MARKS is nil."
   "Restore BUFFER's prefixes only while they still match ENTRY."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (kill-local-variable 'rounded-ui--truncate-width)
-      (kill-local-variable 'rounded-ui--prefix-windows)
       (face-remap-remove-relative (nth 4 entry))
       (when rounded-ui--org-view
         (save-restriction
@@ -185,28 +172,26 @@ Save the original string on the fringe marks for removal when MARKS is nil."
   (remhash buffer rounded-ui--inline-prefixes))
 
 (defun rounded-ui--sync-prefixes (layouts)
-  "Apply LAYOUTS mapping each visible buffer to (LEFT . RIGHT) or `skip'."
+  "Apply LAYOUTS mapping each visible buffer to a column width or `skip'."
   (maphash (lambda (buffer entry)
              (unless (and (equal (car entry) (alist-get buffer layouts))
                           (eq (nth 1 entry) (buffer-local-value 'line-prefix buffer)))
                (rounded-ui--remove-prefix buffer entry)))
            rounded-ui--inline-prefixes)
   (pcase-dolist (`(,buffer . ,layout) layouts)
-    (when (and (consp layout) (not (gethash buffer rounded-ui--inline-prefixes)))
+    (when (and (integerp layout) (not (gethash buffer rounded-ui--inline-prefixes)))
       (with-current-buffer buffer
         (unless line-prefix
-          (let ((prefix (concat (rounded-ui--inline-bitmap 'left-fringe (car layout))
-                                (rounded-ui--inline-bitmap 'right-fringe (cdr layout)))))
-            (unless (string-empty-p prefix)
-              (puthash buffer (list layout prefix
-                                    (buffer-local-set-state line-prefix prefix)
-                                    (unless wrap-prefix
-                                      (buffer-local-set-state wrap-prefix prefix))
-                                    (face-remap-add-relative
-                                     'rounded-ui--inactive-outline
-                                     '(:filtered (:window rounded-ui-active t)
-                                                 rounded-ui-window-border-active)))
-                       rounded-ui--inline-prefixes))))))))
+          (let ((prefix (rounded-ui--sides layout 'rounded-ui-window-side 0)))
+            (puthash buffer (list layout prefix
+                                  (buffer-local-set-state line-prefix prefix)
+                                  (unless wrap-prefix
+                                    (buffer-local-set-state wrap-prefix prefix))
+                                  (face-remap-add-relative
+                                   'rounded-ui--inactive-outline
+                                   '(:filtered (:window rounded-ui-active t)
+                                               rounded-ui-window-border-active)))
+                     rounded-ui--inline-prefixes)))))))
 
 (defun rounded-ui--inline-edge (width left right radius bg color bottom)
   "Build two small SVG corners and a one-pixel rule for a free line."
@@ -222,10 +207,8 @@ Save the original string on the fringe marks for removal when MARKS is nil."
                   (propertize " " 'display (svg-image svg :ascent ascent :scale 1)
                               'face face))))
       (list (corner nil)
-            (let* ((span (- width w w)) (svg (svg-create span 1)))
-              (svg-rectangle svg 0 0 span 1 :fill color)
-              (propertize " " 'display (svg-image svg :ascent ascent :scale 1)
-                          'face face))
+            (propertize " " 'display (rounded-ui--rule-image (- width w w) color ascent)
+                        'face face)
             (corner t)))))
 
 (defconst rounded-ui--standard-mode-line
@@ -287,7 +270,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
                        (rounded-ui--cap height radius fill face t stroke))))
          (columns (/ (- width (* 2 radius)) char-width))
          (gap (propertize " " 'face body
-                          'display `(space :align-to (+ left-fringe (,(- width radius)))))))
+                          'display `(space :align-to (+ left-margin (,(- width radius)))))))
     (list (car caps)
           `(,(- columns) (:eval (rounded-ui--capsule-text ',(if standard body rules))))
           gap (cdr caps))))
@@ -392,7 +375,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
 
 (defun rounded-ui--inline-sync (&rest _)
   "Refresh inline edges and collect buffer-local sides across frames."
-  (let (layouts)
+  (let (layouts candidates)
     (dolist (frame (frame-list))
       (let ((bg (and (rounded-ui--outline-parent-p frame)
                      (rounded-ui--svg-color (face-background 'default frame) frame))))
@@ -406,14 +389,26 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
           ;; Prefixes are buffer-local, so every view must agree.
           (let* ((buffer (window-buffer window))
                  (previous (alist-get buffer layouts))
-                 (fringes (and bg (not (window-parameter window 'window-side))
-                               (window-fringes window)))
-                 (layout (and fringes (cons (car fringes) (cadr fringes)))))
+                 (margins (window-margins window))
+                 (layout (and bg (not (window-parameter window 'window-side))
+                              (or (equal margins '(nil . nil))
+                                  (and (equal margins '(1 . 1))
+                                       (gethash window rounded-ui--side-margins)))
+                              (frame-char-width frame))))
+            (when layout (push window candidates))
             (setf (alist-get buffer layouts)
                   (if (and layout (or (null previous) (equal previous layout)))
                       layout
                     'skip))))))
-    (rounded-ui--sync-prefixes layouts)))
+    (rounded-ui--sync-prefixes layouts)
+    (dolist (window candidates)
+      (when (gethash (window-buffer window) rounded-ui--inline-prefixes)
+        (rounded-ui--reserve-margins window)))
+    (maphash (lambda (window saved)
+               (unless (and (memq window candidates)
+                            (gethash (window-buffer window) rounded-ui--inline-prefixes))
+                 (rounded-ui--release-margins window saved)))
+             rounded-ui--side-margins)))
 
 (defun rounded-ui--theme-changed (_theme)
   "Reapply gap colors even when a theme leaves the background unchanged."
@@ -437,6 +432,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
   (clrhash rounded-ui--inline-lines)
   (clrhash rounded-ui--inline-cache)
   (rounded-ui--sync-prefixes nil)
+  (maphash #'rounded-ui--release-margins rounded-ui--side-margins)
   (maphash #'rounded-ui--restore-gap rounded-ui--gaps))
 
 (provide 'rounded-ui-window)

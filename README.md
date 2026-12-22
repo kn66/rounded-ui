@@ -141,16 +141,18 @@ that align text to the full window width can truncate the last fields.
 Set `rounded-ui-mode-line-radius` to `nil` before enabling the mode to
 leave mode lines unchanged.
 
-The sides use repeating bitmaps in fringes 1 to 16 pixels wide. The mode
-sets `line-prefix` only when it is empty and uses `wrap-prefix` only
-when that is also empty. With `org-indent-mode`, the mode adds fringe
-marks to Org's line and wrap prefixes without changing the indentation.
-Both edges yield to Emacs's truncation arrows. Windows showing the same
-buffer share their prefixes. Horizontal scrolling in one view can hide
-the left edge in the others. The narrowest truncating view determines
-where the right edge can appear. Other prefixes and fringe indicators
-can also leave gaps. A buffer shared with a popup,
-a side window or a window with different fringe widths skips the sides.
+The sides use the same narrow spaces as the minibuffer. Each window
+reserves one column on each side, leaving two fewer columns for text.
+The fringes sit inside these margins so truncation arrows can appear
+alongside the borders. The mode restores the margins and fringe placement
+when disabled.
+
+The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
+only when that is also empty. With `org-indent-mode`, the mode adds the
+sides to Org's prefixes without changing the indentation. Windows showing
+the same buffer share their prefixes. They can have different fringe
+widths. The mode skips the sides if a view already uses margins, has a
+different character width, or belongs to a popup or side window.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window
@@ -224,7 +226,7 @@ keep all four files together in a directory on your `load-path`.
 | [rounded-ui.el](rounded-ui.el) | Global modes, minibuffers and popups |
 | [rounded-ui-render.el](rounded-ui-render.el) | SVG borders and margins |
 | [rounded-ui-tab.el](rounded-ui-tab.el) | Tab sizing and decoration |
-| [rounded-ui-window.el](rounded-ui-window.el) | SVG edges and fringe bitmaps |
+| [rounded-ui-window.el](rounded-ui-window.el) | SVG edges and margin rules |
 
 ## Running the tests
 

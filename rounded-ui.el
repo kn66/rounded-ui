@@ -628,20 +628,21 @@ Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
 
 ;;;###autoload
 (define-minor-mode rounded-ui-window-mode
-  "Round mode lines and decorate free lines and fringes.
+  "Round mode lines and decorate free lines and margins.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
   (rounded-ui--set-hooks
    rounded-ui-window-mode
    '((rounded-ui--org-edges 85 pre-redisplay-functions)
-     (rounded-ui--check-truncation 90 pre-redisplay-functions)
      (rounded-ui--check-mode-line 90 pre-redisplay-functions)
      (rounded-ui--inline-sync 90 window-state-change-functions)
      (rounded-ui--theme-changed 90 enable-theme-functions disable-theme-functions)))
   (if rounded-ui-window-mode
       (progn
+        (advice-add 'split-window :around #'rounded-ui--inherit-margins)
         (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
         (rounded-ui--inline-sync))
+    (advice-remove 'split-window #'rounded-ui--inherit-margins)
     (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
     (rounded-ui--inline-clear)))
 

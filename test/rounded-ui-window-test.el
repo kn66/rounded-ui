@@ -43,8 +43,25 @@ Restore the window layout before restoring the original mode setting."
 
 ;;; Inline outlines
 
+(defun rounded-ui-test--side-faces (window row)
+  "Check both outer pixels of ROW in WINDOW and return their faces."
+  (let* ((edges (window-inside-pixel-edges window))
+         (origin (car (window-pixel-edges window)))
+         (fringes (window-fringes window))
+         (left (- (car edges) origin (car fringes) (frame-char-width)))
+         (right (+ (- (nth 2 edges) origin) (cadr fringes) (frame-char-width) -1))
+         (y (+ (window-header-line-height window) (window-tab-line-height window)
+               (nth 2 (window-line-height row window)))))
+    (cl-loop for x in (list left right)
+             for area in '(left-margin right-margin)
+             for pos = (posn-at-x-y x y window t)
+             for glyph = (car (posn-string pos))
+             do (should (eq area (posn-area pos)))
+             do (should (= 1 (car (posn-object-width-height pos))))
+             collect (get-text-property 0 'face glyph))))
+
 (ert-deftest rounded-ui-inline-org-indent ()
-  "Keep both fringe rules and Org indentation visible across edits."
+  "Keep both margin rules and Org indentation visible across edits."
   (skip-unless (rounded-ui-test--outline-display-p))
   (rounded-ui-test--with-single-window
     (with-temp-buffer
@@ -69,9 +86,8 @@ Restore the window layout before restoring the original mode setting."
         (dotimes (i 2)
           (when (= i 1) (save-excursion (insert "a")))
           (redisplay t)
-          (dolist (pos (list (point-min) (point) (- (point-max) 2)))
-            (should (equal (fringe-bitmaps-at-pos pos)
-                           '(rounded-ui-left-fringe-8 rounded-ui-right-fringe-8 nil))))
+          (dolist (row '(0 3 4))
+            (rounded-ui-test--side-faces (selected-window) row))
           (should (= x (car (posn-x-y (posn-at-point)))))
           (should (equal overlays (overlays-in (point-min) (point-max)))))
         (rounded-ui-window-mode -1)
@@ -92,7 +108,7 @@ Restore the window layout before restoring the original mode setting."
         (goto-char start)
         (rounded-ui-window-mode 1)
         (rounded-ui-test--wait-for-layout)
-        (should (eq (cadr (fringe-bitmaps-at-pos 1)) 'rounded-ui-right-fringe-8))
+        (rounded-ui-test--side-faces (selected-window) 1)
         (should (eq (cadr (fringe-bitmaps-at-pos start)) 'right-arrow))
         (goto-char (point-max))
         (rounded-ui-test--wait-for-layout)
@@ -102,7 +118,7 @@ Restore the window layout before restoring the original mode setting."
         (delete-region start (point-max))
         (save-excursion (insert (make-string (window-max-chars-per-line) ?x)))
         (rounded-ui-test--wait-for-layout)
-        (should (eq (cadr (fringe-bitmaps-at-pos start)) 'rounded-ui-right-fringe-8))
+        (should-not (cadr (fringe-bitmaps-at-pos start)))
         (save-excursion (insert "x"))
         (rounded-ui-test--wait-for-layout)
         (should (eq (cadr (fringe-bitmaps-at-pos start)) 'right-arrow))))))
@@ -132,7 +148,7 @@ Restore the window layout before restoring the original mode setting."
         (set-window-hscroll nil 0)
         (rounded-ui-test--wait-for-layout)
         (should (equal (fringe-bitmaps-at-pos (point))
-                       '(rounded-ui-left-fringe-8 right-arrow nil)))))))
+                       '(nil right-arrow nil)))))))
 
 (ert-deftest rounded-ui-inline-prefix-ownership ()
   "Respect existing and newly installed prefixes and restore on buffer switch."
@@ -148,8 +164,7 @@ Restore the window layout before restoring the original mode setting."
         (setq-local line-prefix nil)
         (rounded-ui--inline-sync)
         (rounded-ui-test--wait-for-layout)
-        (should (equal (fringe-bitmaps-at-pos (point))
-                       '(rounded-ui-left-fringe-8 rounded-ui-right-fringe-8 nil)))
+        (rounded-ui-test--side-faces (selected-window) 0)
         (should (equal wrap-prefix "Wrap "))
         (set-window-buffer nil original)
         (rounded-ui--inline-sync)
@@ -162,7 +177,7 @@ Restore the window layout before restoring the original mode setting."
         (should (equal wrap-prefix "Wrap "))))))
 
 (ert-deftest rounded-ui-inactive-border-colors ()
-  "Match both fringe rules to the inactive top edge in a shared buffer."
+  "Match both margin rules to the inactive top edge in a shared buffer."
   (skip-unless (rounded-ui-test--outline-display-p 65))
   (rounded-ui-test--with-single-window
     (with-temp-buffer
@@ -183,11 +198,11 @@ Restore the window layout before restoring the original mode setting."
                        (svg (plist-get (cdr (posn-image pos)) :data)))
                   (should (string-match "stroke=\"\\(#[[:xdigit:]]+\\)\"" svg))
                   (let ((stroke (match-string 1 svg)))
-                    (dotimes (i 2)
-                      (let* ((spec (get-text-property i 'display line-prefix))
-                             (side (car (last (if (consp (car spec)) (car spec) spec)))))
-                        (should (zerop (color-distance
-                                        (face-foreground side frame t) stroke)))))))))
+                    (dolist (faces (rounded-ui-test--side-faces other 0))
+                      (should (memq 'rounded-ui-window-side faces))
+                      (should (zerop (color-distance
+                                      (face-foreground 'rounded-ui-window-side frame t)
+                                      stroke))))))))
           (set-face-attribute face frame :foreground original))))))
 
 (ert-deftest rounded-ui-active-border-color ()
@@ -218,8 +233,29 @@ Restore the window layout before restoring the original mode setting."
               (should (equal remaps face-remapping-alist)))
           (set-face-attribute side frame :foreground original))))))
 
+(ert-deftest rounded-ui-window-margin-ownership ()
+  "Preserve existing margins, replacement margins and fringe placement."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (set-window-fringes nil 6 8 t t)
+      (set-window-margins nil 2 3)
+      (rounded-ui-window-mode 1)
+      (should (equal (window-margins) '(2 . 3)))
+      (should (equal (window-fringes) '(6 8 t t)))
+      (should-not line-prefix)
+      (set-window-margins nil nil nil)
+      (rounded-ui-test--wait-for-layout)
+      (should (equal (window-margins) '(1 . 1)))
+      (should (equal (window-fringes) '(6 8 nil t)))
+      (set-window-margins nil 3 2)
+      (rounded-ui-window-mode -1)
+      (should (equal (window-margins) '(3 . 2)))
+      (should (equal (window-fringes) '(6 8 t t))))))
+
 (ert-deftest rounded-ui-inline-shared-fringes ()
-  "Skip incompatible fringes until both views can use the same prefix."
+  "Draw both sides independently of the fringe widths in each view."
   (skip-unless (rounded-ui-test--outline-display-p 65))
   (rounded-ui-test--with-single-window
     (with-temp-buffer
@@ -228,12 +264,10 @@ Restore the window layout before restoring the original mode setting."
       (let ((other (split-window-right)))
         (set-window-fringes other 4 4)
         (rounded-ui-window-mode 1)
-        (should-not line-prefix)
-        (should-not wrap-prefix)
-        (delete-window other)
         (rounded-ui-test--wait-for-layout)
-        (should line-prefix)
-        (should wrap-prefix)
+        (dolist (window (list (selected-window) other))
+          (rounded-ui-test--side-faces window 0))
+        (should (equal (window-fringes other) '(4 4 nil nil)))
         (rounded-ui-window-mode -1)
         (should-not line-prefix)
         (should-not wrap-prefix)))))
@@ -347,7 +381,7 @@ Restore the window layout before restoring the original mode setting."
             (rounded-ui-window-mode 1)
             (should (= 8 (window-right-divider-width)))
             (should (equal color (face-attribute face :foreground frame)))
-            (should (= 2 (length line-prefix))))
+            (should (equal (window-margins) '(1 . 1))))
         (set-frame-parameter frame 'right-divider-width width)
         (set-frame-parameter frame 'bottom-divider-width bottom)))))
 
@@ -538,9 +572,11 @@ Restore the window layout before restoring the original mode setting."
             (should (window-parameter other 'mode-line-format))
             (should-not (seq-difference (frame-list) frames))
             (should (equal fringes (window-fringes)))
-            (should (equal margins (window-margins)))
+            (should (equal '(1 . 1) (window-margins)))
             (should (equal overlays (overlay-lists)))
             (rounded-ui-window-mode -1)
+            (should (equal margins (window-margins)))
+            (should (equal margins (window-margins other)))
             (should-not (window-parameter window 'header-line-format))
             (should-not (window-parameter other 'mode-line-format))))))))
 

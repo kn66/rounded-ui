@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Build the display strings used in minibuffer and popup margins.
+;; Build the display strings used in window, minibuffer and popup margins.
 ;; Both modes use the same display checks and popup registry.
 
 ;;; Code:
@@ -145,24 +145,29 @@ The footer spans the full window width.  MASK makes the inset transparent."
   "Return a space that displays IMAGE in margin AREA."
   (propertize " " 'display (list (list 'margin area) image)))
 
+(defun rounded-ui--rule-image (width color ascent)
+  "Return a one-pixel-high SVG line of WIDTH pixels in COLOR with ASCENT."
+  (let ((svg (svg-create width 1)))
+    (svg-rectangle svg 0 0 width 1 :fill color)
+    (svg-image svg :ascent ascent :scale 1)))
+
 (defun rounded-ui--rule (geometry part)
   "Draw a one-pixel horizontal rule inside the inset of PART in GEOMETRY."
   (pcase-let* (((cl-struct rounded-ui--geometry
                            body-width edge-height inset color)
                 geometry)
-               (svg (svg-create body-width 1))
                (offset (if (eq part 'top) inset (- edge-height 1 inset)))
                (rise (- (/ (1- edge-height) 2) offset)))
-    (svg-rectangle svg 0 0 body-width 1 :fill color)
     (propertize " " 'display
                 (list (list 'raise (/ (float rise) edge-height))
-                      (svg-image svg :ascent 'center :scale 1)))))
+                      (rounded-ui--rule-image body-width color 'center)))))
 
 (define-fringe-bitmap 'rounded-ui-top [#xffff] 1 16 'top)
 (define-fringe-bitmap 'rounded-ui-bottom [#xffff] 1 16 'bottom)
 
 (defun rounded-ui--sides (padding color shift)
-  "Return one-pixel borders of COLOR in margins of PADDING pixels each.
+  "Return one-pixel borders in margins of PADDING pixels each.
+COLOR is a color string or a face whose foreground follows window selection.
 SHIFT adds space before the left border, in pixels."
   ;; Fill the remaining margin so an extending face cannot bleed into it.
   (cl-flet ((space (area width)
@@ -172,8 +177,11 @@ SHIFT adds space before the left border, in pixels."
     ;; Emacs extends a glyph's background to the full row height.
     ;; A 0.1pt face can round to zero on Windows and use the default
     ;; font size.  A two-pixel font gives a one-pixel monospace advance.
-    (let* ((stroke (propertize " " 'face (list :font (font-spec :size 2)
-                                               :background color)))
+    (let* ((font (font-spec :size 2))
+           (face (if (symbolp color)
+                     (list (list :font font :inverse-video t) color)
+                   (list :font font :background color)))
+           (stroke (propertize " " 'face face))
            (left (rounded-ui--margin 'left-margin stroke))
            (offset (space 'left-margin shift))
            (gap (1- padding)))

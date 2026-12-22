@@ -28,7 +28,7 @@ The bottom divider also separates the last window from the minibuffer."
   :type 'natnum :group 'rounded-ui)
 
 (defcustom rounded-ui-mode-line-radius 8
-  "Corner radius for mode lines in pixels, or nil to leave them alone."
+  "Bottom corner radius for mode lines in pixels, or nil to leave them alone."
   :type '(choice (const :tag "Disabled" nil) natnum)
   :group 'rounded-ui)
 
@@ -263,32 +263,26 @@ WIDTH is in pixels.  BG and BORDER are the surrounding window colors."
                    (max font-height (window-mode-line-height window))))
          (radius (min rounded-ui-mode-line-radius (/ height 2))))
     (when (and (> radius 0) (>= width (+ (* 2 radius) char-width)))
-      (let ((fill (rounded-ui--svg-color (face-background face frame 'default) frame))
-            (stroke (and standard (eq face 'mode-line-inactive) border)))
-        (list width char-width height radius bg fill stroke
-              (cond ((not standard) 'custom)
-                    ((or stroke
-                         (face-attribute face :underline frame 'default)
-                         (face-attribute face :overline frame 'default))
-                     'restyle)
-                    (t 'standard)))))))
+      (list width char-width height radius bg
+            (rounded-ui--svg-color (face-background face frame 'default) frame)
+            border standard))))
 
 (defun rounded-ui--capsule-text (face)
-  "Apply FACE over the standard mode line's individual field faces."
+  "Apply FACE over the mode line's individual field faces."
   (let ((text (format-mode-line mode-line-format t)))
     (add-face-text-property 0 (length text) face nil text)
     ;; Emacs interprets percent escapes again in an :eval result.
     (replace-regexp-in-string "%" "\\&\\&" text t)))
 
-(defun rounded-ui--capsule (width char-width height radius bg fill stroke style)
+(defun rounded-ui--capsule (width char-width height radius bg fill stroke standard)
   "Fit live mode line text between two caps in WIDTH pixels.
 CHAR-WIDTH bounds the text.  HEIGHT, RADIUS, BG and FILL describe the caps.
-STROKE is the optional outline color.
-STYLE is `custom', `standard' or `restyle' for standard fields with rules."
+STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
   (let* ((key (list 'caps height radius bg fill stroke))
          (face (list :background bg :box nil :overline nil :underline nil))
-         (body (list :background fill :overline nil :underline nil
-                     :box (when stroke (list :line-width '(0 . -1) :color stroke))))
+         (rules (list :overline nil :underline nil
+                      :box (list :line-width '(0 . -1) :color stroke)))
+         (body (append (list :background fill) rules))
          (caps (with-memoization (gethash key rounded-ui--inline-cache)
                  (cons (rounded-ui--cap height radius fill face nil stroke)
                        (rounded-ui--cap height radius fill face t stroke))))
@@ -296,10 +290,7 @@ STYLE is `custom', `standard' or `restyle' for standard fields with rules."
          (gap (propertize " " 'face body
                           'display `(space :align-to (+ left-fringe (,(- width radius)))))))
     (list (car caps)
-          (pcase style
-            ('custom `(,(- columns) ("" mode-line-format)))
-            ('restyle `(,(- columns) (:eval (rounded-ui--capsule-text ',body))))
-            ('standard `(:propertize (,(- columns) ("" mode-line-format)) face ,body)))
+          `(,(- columns) (:eval (rounded-ui--capsule-text ',(if standard body rules))))
           gap (cdr caps))))
 
 (defun rounded-ui--inline-format (param key)

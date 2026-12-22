@@ -127,12 +127,14 @@ edge with rounded corners at the top of the window. The bottom edge
 appears only when the mode line is free. Each edge uses up to 20 pixels
 of vertical space. Side windows and very small windows skip these edges.
 
-The mode rounds both ends of standard and custom mode lines. It keeps
+The window's side borders curve into a one-pixel line below the mode
+line. A separator above the mode line uses the same border color.
+Both lines follow the active or inactive window border color.
+The mode supports standard and custom mode lines. It keeps
 the buffer's `mode-line-format` intact, including segment colors, images
 and mouse bindings. Custom mode lines such as doom-modeline and moody
 need no integration code. A window-specific `mode-line-format` parameter
-takes precedence. Inactive standard mode lines use a one-pixel outline
-in the color of `rounded-ui-window-border-inactive`.
+takes precedence.
 
 The rounded ends take space on both sides. Narrow windows and formats
 that align text to the full window width can truncate the last fields.

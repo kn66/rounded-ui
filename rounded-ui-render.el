@@ -67,14 +67,18 @@ Return COLOR unchanged if Emacs cannot resolve it."
 (defun rounded-ui--cap (height radius fill face right &optional stroke)
   "Return a display string for a rounded end with color FILL on FACE.
 HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
-non-nil, or the left end otherwise.  STROKE outlines the cap in one pixel."
-  (let* ((svg (svg-create radius height))
-         (inset (if stroke 0.5 0))
-         (corner (- radius inset)))
-    (svg-rectangle svg (+ (if right (- radius) 0) inset) inset
-                   (* 2 corner) (- height (* 2 inset))
-                   :rx corner :ry corner
-                   :fill fill :stroke (or stroke "none"))
+non-nil, or the left end otherwise.  With STROKE, join the window sides
+to the bottom border and draw a separator across the top."
+  (let ((svg (svg-create radius height))
+        (x (if right (- radius) 0)))
+    (if stroke
+        (let ((corner (- radius 0.5)))
+          (svg-rectangle svg (+ x 0.5) (- radius)
+                         (* 2 corner) (+ height corner)
+                         :rx corner :ry corner :fill fill :stroke stroke)
+          (svg-rectangle svg 0 0 radius 1 :fill stroke))
+      (svg-rectangle svg x 0 (* 2 radius) height
+                     :rx radius :ry radius :fill fill :stroke "none"))
     (propertize " " 'face face
                 'display (svg-image svg :ascent 'center :scale 1))))
 

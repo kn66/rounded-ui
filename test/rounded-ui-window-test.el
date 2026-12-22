@@ -370,7 +370,11 @@ Restore the window layout before restoring the original mode setting."
               (let ((pos (posn-at-x-y x y window t)))
                 (should (eq (posn-area pos) 'mode-line))
                 (if (> enabled 0)
-                    (should (eq (plist-get (cdr (posn-image pos)) :type) 'svg))
+                    (let ((svg (plist-get (cdr (posn-image pos)) :data))
+                          (color (face-foreground 'rounded-ui-window-border-active
+                                                  nil 'default)))
+                      (should (string-match "stroke=\"\\(#[[:xdigit:]]+\\)\"" svg))
+                      (should (zerop (color-distance color (match-string 1 svg)))))
                   (should-not (posn-image pos)))))))
         (should-not (window-parameter window 'mode-line-format))))))
 
@@ -427,7 +431,7 @@ Restore the window layout before restoring the original mode setting."
                  (index (string-match "Status" text)))
             (should (string-match-p (regexp-quote (buffer-name)) text))
             (should (memq 'success
-                          (ensure-list (get-text-property index 'face text))))
+                          (flatten-tree (get-text-property index 'face text))))
             (should (equal (get-text-property index 'help-echo text) "Details"))
             (let ((pos (posn-at-x-y (+ rounded-ui-mode-line-radius 2) y nil t)))
               (should (eq (key-binding [mode-line mouse-1] nil nil pos) #'ignore)))

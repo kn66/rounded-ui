@@ -110,6 +110,15 @@ minibuffer margin and the text when its border aligns with the frame."
   "Create a WIDTH by HEIGHT pixel SVG with its view starting at X, Y."
   (svg-create width height :viewBox (format "%d %d %d %d" x y width height)))
 
+(cl-defun rounded-ui--svg-outline (svg width height radius color
+                                      &key (inset 0) (fill "none") (ry radius))
+  "Draw a rounded WIDTH by HEIGHT outline in SVG with a one-pixel COLOR stroke.
+INSET moves the top and bottom inward.  RY overrides the vertical
+radius.  FILL defaults to transparent."
+  ;; Center the stroke half a pixel inside each edge.
+  (svg-rectangle svg 0.5 (+ inset 0.5) (1- width) (- height (* 2 inset) 1)
+                 :rx radius :ry ry :fill fill :stroke color :stroke-width 1))
+
 (defun rounded-ui--tile (geometry part x width &optional mask)
   "Render WIDTH pixels starting at X in PART of the border in GEOMETRY.
 The footer spans the full window width.  MASK makes the inset transparent."
@@ -120,16 +129,13 @@ The footer spans the full window width.  MASK makes the inset transparent."
                (y (if (eq part 'top) 0 (* 2 edge-height)))
                (outline-width (if (eq part 'footer) window-width
                                 (+ body-width (* 2 padding))))
-               (corner (min radius (- edge-height inset 1)))
+               (corner (if popup radius (min radius (- edge-height inset 1))))
                (svg (rounded-ui--svg-view x y width edge-height)))
     (unless mask
       (svg-rectangle svg x y width edge-height :fill outer-background))
-    (svg-rectangle svg 0.5 (+ inset 0.5) (1- outline-width)
-                   (- (* 3 edge-height) (* inset 2) 1)
-                   :rx (if popup radius corner)
-                   :ry (if popup (min radius (- edge-height 0.5)) corner)
-                   :fill (if mask "none" background)
-                   :stroke color :stroke-width 1)
+    (rounded-ui--svg-outline svg outline-width (* 3 edge-height) corner color
+                             :inset inset :fill (if mask "none" background)
+                             :ry (if popup (min radius (- edge-height 0.5)) corner))
     (svg-image svg :ascent (if mask 'center 100)
                :mask (and mask 'heuristic) :scale 1)))
 

@@ -168,6 +168,39 @@
 
 ;;; Minibuffer spacing and completion
 
+(ert-deftest rounded-ui-minibuffer-depth-indicator ()
+  "Keep the recursion indicator on the prompt row below the top border."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let ((enable-recursive-minibuffers t)
+        (enabled (bound-and-true-p minibuffer-depth-indicate-mode))
+        normal nested)
+    (cl-labels ((prompt-position ()
+                  (redisplay t)
+                  (posn-x-y (posn-at-point (minibuffer-prompt-end)
+                                          (minibuffer-window))))
+                (inner ()
+                  (setq nested (prompt-position)
+                        unread-command-events (list 13)))
+                (outer ()
+                  (setq normal (prompt-position))
+                  (minibuffer-with-setup-hook
+                      (lambda () (run-at-time 0.1 nil #'inner))
+                    (read-from-minibuffer "Eval: " "x"))
+                  (setq unread-command-events (list 13))))
+      (unwind-protect
+          (progn
+            (rounded-ui-window-mode 1)
+            (rounded-ui-mode 1)
+            (minibuffer-depth-indicate-mode 1)
+            (minibuffer-with-setup-hook
+                (lambda () (run-at-time 0.1 nil #'outer))
+              (read-from-minibuffer "Eval: " "x"))
+            (should (= (cdr normal) (cdr nested)))
+            (should (< (car normal) (car nested))))
+        (rounded-ui-mode -1)
+        (rounded-ui-window-mode -1)
+        (unless enabled (minibuffer-depth-indicate-mode -1))))))
+
 (ert-deftest rounded-ui-minibuffer ()
   "Accept minibuffer input in place and restore margins and fringes."
   (skip-unless (rounded-ui-test--svg-display-p))
@@ -520,20 +553,14 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (rounded-ui-mode 1)
       (redisplay t)
 
-      (should (= (car size) (frame-text-width frame)))
-      (let ((extra (- (window-body-height window t)
-                      (* 3 (frame-char-height frame)))))
-        (should (= extra 8)))
-
-      (let ((edges (window-inside-pixel-edges window))
-            (frame-size (rounded-ui--size frame))
-            (origin (frame-position frame)))
-        (dolist (rounded-ui-child-radius '(3 6 8))
+      (let ((origin (frame-position frame)))
+        (dolist (rounded-ui-child-radius '(6 3 8 6))
           (rounded-ui--sync)
           (redisplay t)
-          (should (equal frame-size (rounded-ui--size frame)))
-          (should (equal origin (frame-position frame)))
-          (should (equal edges (window-inside-pixel-edges window)))))
+          (let ((edge (min (frame-char-width frame) (1+ rounded-ui-child-radius))))
+            (should (= (frame-text-height frame) (+ (cdr size) (* 2 edge))))
+            (should (= (car size) (frame-text-width frame)))
+            (should (equal origin (frame-position frame))))))
       (should (equal (buffer-string) "First\nSecond\nThird"))
       (should (gethash window rounded-ui--windows))
 
@@ -846,7 +873,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (should (equal (window-fringes window) '(8 12 t t)))))
 
 (ert-deftest rounded-ui-fixed-bottom-for-exact-fit-help ()
-  "Reserve a four-pixel footer when help text fills the popup exactly."
+  "Fit the footer below the last line of help text."
   (skip-unless (rounded-ui-test--svg-display-p))
 
   (rounded-ui-test--with-popup (frame window 56 10)
@@ -860,9 +887,10 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (rounded-ui-mode 1)
     (redisplay t)
 
-    (should (= (window-mode-line-height window) 4))
-    (should (= (window-body-height window t)
-               (+ (* 10 (frame-char-height frame)) 4)))
+    (let ((edge (min 7 (frame-char-width frame))))
+      (should (= (window-mode-line-height window) edge))
+      (should (= (window-body-height window t)
+                 (+ (* 10 (frame-char-height frame)) edge))))
 
     (rounded-ui-mode -1)
     (should-not (window-parameter window 'mode-line-format))))
@@ -878,7 +906,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (redisplay t)
     (rounded-ui-mode 1)
     (redisplay t)
-    (should (= (window-mode-line-height window) 4))
+    (should (= (window-mode-line-height window) (min 7 (frame-char-width frame))))
 
     (setq-local truncate-lines t)
     (rounded-ui--sync)
@@ -889,7 +917,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (setq-local truncate-lines nil)
     (rounded-ui--sync)
     (redisplay t)
-    (should (= (window-mode-line-height window) 4))
+    (should (= (window-mode-line-height window) (min 7 (frame-char-width frame))))
 
     (let ((replacement (list "New mode line")))
       (set-window-parameter window 'mode-line-format replacement)
@@ -958,7 +986,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
 
       (let ((line (window-parameter window 'mode-line-format)))
         (should line)
-        (should (= (window-mode-line-height window) 4))
+        (should (= (window-mode-line-height window) (min 7 (frame-char-width frame))))
 
         (forward-line 27)
         (set-window-point window (point))

@@ -4,7 +4,7 @@
 ;; Package-Requires: ((emacs "31.1"))
 
 ;;; Commentary:
-;; Enable `rounded-ui-mode' for minibuffers, child frames and the selected tab.
+;; Enable `rounded-ui-mode' for minibuffers, child frames and tabs.
 ;; Enable `rounded-ui-window-mode' separately for ordinary window outlines.
 
 ;;; Code:
@@ -645,7 +645,7 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
 
 ;;;###autoload
 (define-minor-mode rounded-ui-mode
-  "Round minibuffers, child frames and the selected tab.
+  "Round minibuffers, child frames and tabs.
 This global mode decorates the active minibuffer and visible popups
 on frames with SVG support.  It preserves tab bar visibility.
 See `rounded-ui-window-mode' for ordinary window outlines."

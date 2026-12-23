@@ -3,7 +3,7 @@
 Add rounded SVG borders to Emacs. Choose either global mode or use both.
 
 - `rounded-ui-mode` frames the active minibuffer and single-window popups
-  such as Corfu. It also rounds the selected tab when the tab bar is visible.
+  such as Corfu. It also rounds all tabs when the tab bar is visible.
 - `rounded-ui-window-mode` decorates ordinary windows with rounded edges.
 
 ![Rounded borders around the minibuffer and child frames](preview.png)
@@ -110,15 +110,18 @@ A non-wrapping menu that fits exactly draws the border with its text so
 it can shrink to one row. An existing mode line takes priority, so the
 bottom edge may scroll with the text.
 
-## Rounded active tab
+## Rounded tabs
 
 Run `M-x tab-bar-mode` to show or hide the tab bar. `rounded-ui-mode`
-rounds the selected tab without changing the bar's visibility. Inactive
-tabs and terminal frames keep their usual appearance.
+rounds all tabs without changing the bar's visibility. Terminal frames
+keep their usual appearance.
 
 The corner radius is 35% of the frame's character height. The selected
 tab uses the background of `tab-bar-tab`. If it matches the tab bar, the
 mode tries the default background, then a subtle foreground tint.
+Inactive tabs use the background of `tab-bar-tab-inactive`. If it matches
+the bar or the selected tab, the mode uses a subtle tint to keep the
+tabs distinct.
 
 ## Rounded windows
 

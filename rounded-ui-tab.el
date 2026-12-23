@@ -1,9 +1,9 @@
-;;; rounded-ui-tab.el --- Selected tab styling -*- lexical-binding: t; -*-
+;;; rounded-ui-tab.el --- Rounded tab styling -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
 ;; Reserve space for rounded ends before sizing tabs, then decorate
-;; the selected tab in the keymap produced by the tab bar.
+;; each tab in the keymap produced by the tab bar.
 
 ;;; Code:
 
@@ -27,29 +27,56 @@
           bar 0.18)
        background))))
 
+(defun rounded-ui--inactive-tab-fill (active)
+  "Return the inactive background, keeping it distinct from ACTIVE and the bar."
+  (let ((bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
+        (tab (color-name-to-rgb (face-background 'tab-bar-tab-inactive nil 'default))))
+    (if (or (equal tab bar) (equal (rounded-ui--rgb-hex tab) active))
+        (rounded-ui--rgb-hex
+         (color-blend (color-name-to-rgb
+                       (face-foreground 'tab-bar-tab-inactive nil 'default))
+                      bar 0.09))
+      (rounded-ui--rgb-hex tab))))
+
+(defun rounded-ui--tab-item-p (item)
+  "Return non-nil for a tab label in the tab bar keymap ITEM."
+  (pcase item
+    (`(,(and (pred symbolp) key) menu-item ,(pred stringp) . ,_)
+     (or (eq key 'current-tab)
+         (string-match-p (rx bos "tab-" (+ digit) eos) (symbol-name key))))))
+
 (defun rounded-ui--size-tabs (resize items)
-  "Reserve both rounded ends when RESIZE distributes space among ITEMS."
-  (if (and (rounded-ui--svg-supported-p) (assq 'current-tab items))
-      (let* ((width (* 2 (rounded-ui--auto-radius (frame-char-height))))
+  "Reserve both rounded ends of each tab before RESIZE distributes space."
+  (let ((count (if (rounded-ui--svg-supported-p)
+                   (cl-count-if #'rounded-ui--tab-item-p items)
+                 0)))
+    (if (zerop count)
+        (funcall resize items)
+      (let* ((width (* count 2 (rounded-ui--auto-radius (frame-char-height))))
              (space (propertize " " 'display `(space :width (,width)))))
-        (cdr (funcall resize (cons (list 'rounded-ui 'menu-item space) items))))
-    (funcall resize items)))
+        (cdr (funcall resize (cons (list 'rounded-ui 'menu-item space) items)))))))
 
 (defun rounded-ui--format-tab (keymap)
-  "Round the selected tab in KEYMAP after Emacs has sized the tabs."
-  (pcase (and (rounded-ui--svg-supported-p) (assq 'current-tab keymap))
-    ((and item `(current-tab menu-item ,(and (pred stringp) name) . ,rest))
-     (let* ((height (frame-char-height))
-            (radius (rounded-ui--auto-radius height))
-            (fill (rounded-ui--tab-fill))
-            (caps (rounded-ui--caps height radius fill 'tab-bar))
-            (label (concat (car caps) name (cdr caps))))
-       ;; Each cap occupies one character and keeps the tab bar face.
-       (add-face-text-property 1 (1- (length label))
-                               `(:box nil :background ,fill) nil label)
-       (cl-substitute `(current-tab menu-item ,label . ,rest)
-                      item keymap :test #'eq)))
-    (_ keymap)))
+  "Round each tab in KEYMAP after Emacs has sized the tabs."
+  (if (not (rounded-ui--svg-supported-p))
+      keymap
+    (let* ((height (frame-char-height))
+           (radius (rounded-ui--auto-radius height))
+           (active (rounded-ui--tab-fill))
+           (inactive (rounded-ui--inactive-tab-fill active))
+           caps)
+      (mapcar
+       (lambda (item)
+         (if (not (rounded-ui--tab-item-p item))
+             item
+           (let* ((fill (if (eq (car item) 'current-tab) active inactive))
+                  (ends (with-memoization (alist-get fill caps)
+                          (rounded-ui--caps height radius fill 'tab-bar)))
+                  (label (concat (car ends) (nth 2 item) (cdr ends))))
+             (add-face-text-property 1 (1- (length label))
+                                     `(:box nil :background ,fill) nil label)
+             `(,(car item) menu-item ,label . ,(nthcdr 3 item)))))
+       keymap))))
 
 (defun rounded-ui--set-tab-advice (enabled)
   "Install tab sizing and rendering advice when ENABLED, else remove it."

@@ -28,14 +28,15 @@
           (should (eq visible tab-bar-mode)))
       (rounded-ui-mode (if enabled 1 -1)))))
 
-(ert-deftest rounded-ui-active-tab ()
-  "Round only the active tab when SVG is available and keep its close button."
+(ert-deftest rounded-ui-rounded-tabs ()
+  "Round both tab states without changing their commands or close buttons."
   (let ((enabled rounded-ui-mode)
         (tab-bar-format '(tab-bar-format-tabs))
         (tab-bar-auto-width-max '(100 10))
         (tab-bar-tabs-function
          (lambda (&optional _frame)
-           '((current-tab (name . "Edit")) (tab (name . "Help")))))
+           '((current-tab (name . "Edit") (close-binding . ignore))
+             (tab (name . "Help") (binding . help-command) (close-binding . ignore)))))
         (tab-bar-close-button-show t)
         (tab-bar-close-button (propertize "x" 'close-tab t)))
 
@@ -44,35 +45,65 @@
           (rounded-ui-mode -1)
           (let ((plain (tab-bar-make-keymap)))
             (rounded-ui-mode 1)
-            (let* ((map (tab-bar-make-keymap))
-                   (label (nth 2 (assq 'current-tab map))))
-
-              (should (equal-including-properties (assq 'tab-2 plain)
-                                                  (assq 'tab-2 map)))
-
+            (let ((map (tab-bar-make-keymap)))
               (if (rounded-ui-test--svg-display-p)
                   (progn
-                    (should (equal (substring label 1 -1)
-                                   (nth 2 (assq 'current-tab plain))))
-                    (should (get-text-property (- (length label) 2)
-                                               'close-tab label))
-                    (dolist (pos (list 0 (1- (length label))))
-                      (let ((image (get-text-property pos 'display label)))
-                        (should (eq 'svg (plist-get (cdr image) :type))))))
+                    (dolist (key '(current-tab tab-2))
+                      (let* ((item (assq key map))
+                             (label (nth 2 item))
+                             (original (assq key plain)))
+                        (should (equal (nthcdr 3 item) (nthcdr 3 original)))
+                        (should (equal (substring label 1 -1) (nth 2 original)))
+                        (should (get-text-property (- (length label) 2)
+                                                   'close-tab label))
+                        (dolist (pos (list 0 (1- (length label))))
+                          (let ((image (get-text-property pos 'display label)))
+                            (should (eq 'svg (plist-get (cdr image) :type)))))))
+                    (dolist (key '(sep-1 sep-2 C-current-tab C-tab-2))
+                      (should (equal-including-properties (assq key map)
+                                                          (assq key plain)))))
                 (should (equal-including-properties map plain))))
 
             (rounded-ui-mode -1)
             (should (equal-including-properties (tab-bar-make-keymap) plain))))
       (rounded-ui-mode (if enabled 1 -1)))))
 
+(ert-deftest rounded-ui-inactive-tab-color ()
+  "Keep the inactive tab distinct when its background matches the bar."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let* ((enabled rounded-ui-mode)
+         (tab-bar-format '(tab-bar-format-tabs))
+         (tab-bar-tabs-function
+          (lambda (&optional _frame)
+            '((current-tab (name . "Edit")) (tab (name . "Help")))))
+         (face 'tab-bar-tab-inactive)
+         (frame (selected-frame))
+         (original (face-attribute face :background frame))
+         (bar (face-background 'tab-bar frame 'default)))
+    (unwind-protect
+        (progn
+          (set-face-background face bar frame)
+          (rounded-ui-mode 1)
+          (let ((map (tab-bar-make-keymap)))
+            (cl-flet ((fill (key)
+                        (let* ((label (nth 2 (assq key map)))
+                               (faces (get-text-property 1 'face label)))
+                          (plist-get (car faces) :background))))
+              (should-not (equal (fill 'tab-2) (fill 'current-tab)))
+              (should-not (zerop (color-distance (fill 'tab-2) bar))))))
+      (set-face-background face original frame)
+      (rounded-ui-mode (if enabled 1 -1)))))
+
 (ert-deftest rounded-ui-auto-width-fits-tab-bar ()
-  "Fit the rounded tab and add button within the frame at automatic width."
+  "Fit rounded tabs and the add button within the frame at automatic width."
   (skip-unless (rounded-ui-test--svg-display-p))
 
   (let ((enabled rounded-ui-mode)
         (tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
         (tab-bar-tabs-function (lambda (&optional _frame)
-                                 '((current-tab (name . "Edit")))))
+                                 '((tab (name . "Files"))
+                                   (current-tab (name . "Edit"))
+                                   (tab (name . "Help")))))
         (tab-bar-auto-width t)
         (tab-bar-auto-width-max nil))
 

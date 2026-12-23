@@ -62,6 +62,14 @@ Return COLOR unchanged if Emacs cannot resolve it."
      (format "#%02x%02x%02x" (ash red -8) (ash green -8) (ash blue -8)))
     (_ color)))
 
+(defun rounded-ui--inner-fringes (window)
+  "Move WINDOW's fringes inside its margins and return the original settings."
+  (pcase-let* ((fringes (window-fringes window))
+               (`(,left ,right ,outside ,persistent) fringes))
+    (when outside
+      (set-window-fringes window left right nil persistent))
+    fringes))
+
 ;;; Border rendering
 
 (defun rounded-ui--cap (height radius fill face right &optional stroke)
@@ -81,6 +89,12 @@ to the bottom border and draw a separator across the top."
                      :rx radius :ry radius :fill fill :stroke "none"))
     (propertize " " 'face face
                 'display (svg-image svg :ascent 'center :scale 1))))
+
+(defun rounded-ui--caps (height radius fill face &optional stroke)
+  "Return the (LEFT . RIGHT) pair of rounded ends for a tab or mode line.
+Pass HEIGHT, RADIUS, FILL, FACE and STROKE to `rounded-ui--cap'."
+  (cons (rounded-ui--cap height radius fill face nil stroke)
+        (rounded-ui--cap height radius fill face t stroke)))
 
 (cl-defstruct rounded-ui--geometry
   "Pixel dimensions and colors used to draw a window border.

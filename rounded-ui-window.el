@@ -110,11 +110,8 @@ If unspecified, mix 25% of the default foreground into the background."
     (or (gethash window rounded-ui--side-margins)
         (when (and (equal (window-margins window) '(nil . nil))
                    (set-window-margins window 1 1))
-          (pcase-let ((`(,left ,right ,outside ,persistent) (window-fringes window)))
-            (when outside
-              (set-window-fringes window left right nil persistent))
-            (puthash window (list left right outside persistent)
-                     rounded-ui--side-margins))))))
+          (puthash window (rounded-ui--inner-fringes window)
+                   rounded-ui--side-margins)))))
 
 (defvar-local rounded-ui--org-view nil
   "Last visible Org range and modification tick decorated in this buffer.")
@@ -266,8 +263,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
                       :box (list :line-width '(0 . -1) :color stroke)))
          (body (append (list :background fill) rules))
          (caps (with-memoization (gethash key rounded-ui--inline-cache)
-                 (cons (rounded-ui--cap height radius fill face nil stroke)
-                       (rounded-ui--cap height radius fill face t stroke))))
+                 (rounded-ui--caps height radius fill face stroke)))
          (columns (/ (- width (* 2 radius)) char-width))
          (gap (propertize " " 'face body
                           'display `(space :align-to (+ left-margin (,(- width radius)))))))

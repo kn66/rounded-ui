@@ -42,9 +42,8 @@
      (let* ((height (frame-char-height))
             (radius (rounded-ui--auto-radius height))
             (fill (rounded-ui--tab-fill))
-            (label (concat (rounded-ui--cap height radius fill 'tab-bar nil)
-                           name
-                           (rounded-ui--cap height radius fill 'tab-bar t))))
+            (caps (rounded-ui--caps height radius fill 'tab-bar))
+            (label (concat (car caps) name (cdr caps))))
        ;; Each cap occupies one character and keeps the tab bar face.
        (add-face-text-property 1 (1- (length label))
                                `(:box nil :background ,fill) nil label)

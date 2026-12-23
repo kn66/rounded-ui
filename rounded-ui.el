@@ -488,10 +488,7 @@ Return non-nil if the requested margins fit."
                          (if popup background outer-background)
                          outer-background))
     (if popup
-        (pcase-let ((`(,left ,right ,outside ,persistent)
-                     (window-fringes window)))
-          (when outside
-            (set-window-fringes window left right nil persistent)))
+        (rounded-ui--inner-fringes window)
       (let ((edge (or inner-fringe (max 1 (- (or rounded-ui-inset radius) shift)))))
         (set-window-fringes window edge edge (not inner-fringe))))
     (setf (rounded-ui--state-outside state) (window-fringes window))

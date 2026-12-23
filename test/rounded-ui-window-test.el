@@ -11,22 +11,16 @@
 (require 'ert)
 (require 'rounded-ui)
 (require 'org-indent)
+(require 'rounded-ui-test-helper)
 
 ;;; Test setup
 
 (defun rounded-ui-test--outline-display-p (&optional columns lines)
   "Return non-nil if the frame supports SVG and fits COLUMNS by LINES.
 Omit either dimension to skip that size check."
-  (and (display-graphic-p)
-       (image-type-available-p 'svg)
+  (and (rounded-ui-test--svg-display-p)
        (or (null columns) (>= (frame-width) columns))
        (or (null lines) (>= (frame-height) lines))))
-
-(defun rounded-ui-test--wait-for-layout ()
-  "Wait for the window state change hook and redisplay."
-  (redisplay t)
-  (accept-process-output nil 0.02)
-  (redisplay t))
 
 (defmacro rounded-ui-test--with-single-window (&rest body)
   "Run BODY with one window and `rounded-ui-window-mode' disabled.
@@ -93,6 +87,44 @@ Restore the window layout before restoring the original mode setting."
         (rounded-ui-window-mode -1)
         (should (equal-including-properties line (get-char-property (point) 'line-prefix)))
         (should (equal-including-properties wrap (get-char-property (point) 'wrap-prefix)))))))
+
+(ert-deftest rounded-ui-org-hidden-prefixes ()
+  "Skip hidden Org text and decorate it when the overlay is removed."
+  (skip-unless (rounded-ui-test--outline-display-p))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "* Heading\nFirst\nHidden\nLast\n")
+      (org-mode)
+      (org-indent-mode 1)
+      (org-indent-indent-buffer)
+      (goto-char (point-min))
+      (forward-line 1)
+      (let* ((first (point))
+             (hidden (pos-bol 2))
+             (last (pos-bol 3))
+             (fold (make-overlay hidden last))
+             (props '(line-prefix wrap-prefix))
+             (original (copy-sequence (text-properties-at hidden))))
+        (overlay-put fold 'invisible t)
+        (rounded-ui-window-mode 1)
+        (redisplay t)
+        (dolist (prop props)
+          (should (equal-including-properties (get-text-property hidden prop)
+                                              (plist-get original prop)))
+          (should-not (equal (get-text-property first prop) (plist-get original prop)))
+          (should (equal-including-properties (get-text-property first prop)
+                                              (get-text-property last prop))))
+        (delete-overlay fold)
+        (redisplay t)
+        (dolist (prop props)
+          (should (equal-including-properties (get-text-property first prop)
+                                              (get-text-property hidden prop))))
+        (move-overlay fold hidden last)
+        (rounded-ui-window-mode -1)
+        (dolist (prop props)
+          (should (equal-including-properties (get-text-property hidden prop)
+                                              (plist-get original prop))))))))
 
 (ert-deftest rounded-ui-truncated-line-arrows ()
   "Keep native truncation indicators at both ends of a long line."
@@ -176,6 +208,49 @@ Restore the window layout before restoring the original mode setting."
         (should (equal line-prefix "New "))
         (should (equal wrap-prefix "Wrap "))))))
 
+(ert-deftest rounded-ui-inline-line-prefix-changes ()
+  "Yield the margins to a new line prefix and reclaim them on removal."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "First\nSecond")
+      (goto-char 1)
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (should (equal (window-margins) '(1 . 1)))
+      (setq-local line-prefix "Package ")
+      (rounded-ui-test--wait-for-layout)
+      (should (equal line-prefix "Package "))
+      (should (equal (window-margins) '(nil . nil)))
+      (should-not wrap-prefix)
+      (setq-local line-prefix nil)
+      (rounded-ui-test--wait-for-layout)
+      (should (equal (window-margins) '(1 . 1)))
+      (rounded-ui-test--side-faces (selected-window) 1)
+      (rounded-ui-window-mode -1)
+      (should-not line-prefix)
+      (should-not wrap-prefix))))
+
+(ert-deftest rounded-ui-inline-released-wrap-prefix ()
+  "Resume both margin rules when a package releases its wrap prefix."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local wrap-prefix "Package " truncate-lines nil)
+      (insert (make-string (* 2 (window-width)) ?x))
+      (goto-char 1)
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (should (equal wrap-prefix "Package "))
+      (setq-local wrap-prefix nil)
+      (rounded-ui-test--wait-for-layout)
+      (should wrap-prefix)
+      (rounded-ui-test--side-faces (selected-window) 1)
+      (rounded-ui-window-mode -1)
+      (should-not wrap-prefix))))
+
 (ert-deftest rounded-ui-inactive-border-colors ()
   "Match both margin rules to the inactive top edge in a shared buffer."
   (skip-unless (rounded-ui-test--outline-display-p 65))
@@ -253,6 +328,105 @@ Restore the window layout before restoring the original mode setting."
       (rounded-ui-window-mode -1)
       (should (equal (window-margins) '(3 . 2)))
       (should (equal (window-fringes) '(6 8 t t))))))
+
+(ert-deftest rounded-ui-window-buffer-margin-ownership ()
+  "Preserve the new buffer's margins even when they match reserved columns."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (let ((source (current-buffer)))
+        (pcase-dolist (`(,margins ,wait)
+                       '(((3 . 1) t) ((1 . 1) t) ((1 . 2) nil)))
+          (switch-to-buffer source)
+          (rounded-ui-window-mode 1)
+          (should (equal (window-margins) '(1 . 1)))
+          (with-temp-buffer
+            (setq-local left-margin-width (car margins)
+                        right-margin-width (cdr margins))
+            (switch-to-buffer (current-buffer))
+            (when wait (rounded-ui-test--wait-for-layout))
+            (should (equal (window-margins) margins))
+            (should-not line-prefix)
+            (rounded-ui-window-mode -1)
+            (should (equal (window-margins) margins))))))))
+
+(ert-deftest rounded-ui-window-persistent-fringes ()
+  "Restore persistent fringe placement across ordinary buffer changes."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (dolist (margins '((nil . nil) (3 . 1)))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (set-window-fringes nil 6 8 t t)
+        (rounded-ui-window-mode 1)
+        (should (equal (window-fringes) '(6 8 nil t)))
+        (with-temp-buffer
+          (setq-local left-margin-width (car margins)
+                      right-margin-width (cdr margins))
+          (switch-to-buffer (current-buffer))
+          (rounded-ui-test--wait-for-layout)
+          (if (car margins)
+              (should (equal (window-fringes) '(6 8 t t)))
+            (should (equal (window-fringes) '(6 8 nil t))))
+          (rounded-ui-window-mode -1)
+          (should (equal (window-fringes) '(6 8 t t)))
+          (should (equal (window-margins) margins)))))))
+
+(ert-deftest rounded-ui-window-keep-margins ()
+  "Release inherited columns after set-window-buffer with KEEP-MARGINS."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (dolist (wait '(nil t))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (set-window-fringes nil 6 8 t)
+        (rounded-ui-window-mode 1)
+        (should (equal (window-margins) '(1 . 1)))
+        (with-temp-buffer
+          (setq-local left-margin-width 1 right-margin-width 1)
+          (set-window-buffer (selected-window) (current-buffer) t)
+          (when wait
+            (rounded-ui-test--wait-for-layout)
+            (should line-prefix)
+            (should (equal (window-margins) '(1 . 1))))
+          (rounded-ui-window-mode -1)
+          (should (equal (window-margins) '(nil . nil)))
+          (should (equal (window-fringes) '(6 8 t nil))))))))
+
+(ert-deftest rounded-ui-window-split-keep-margins ()
+  "Keep independent fringe settings when only the split changes buffer."
+  (skip-unless (rounded-ui-test--outline-display-p 65))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (set-window-fringes nil 6 8 t t)
+      (rounded-ui-window-mode 1)
+      (let ((other (split-window-right)))
+        (with-temp-buffer
+          (set-window-buffer other (current-buffer) t)
+          (rounded-ui-window-mode -1)
+          (should (equal (window-margins) '(nil . nil)))
+          (should (equal (window-margins other) '(nil . nil)))
+          (should (equal (window-fringes) '(6 8 t t)))
+          (should (equal (window-fringes other) '(6 8 t nil))))))))
+
+(ert-deftest rounded-ui-window-one-sided-margin-change ()
+  "Release each reserved margin independently on sync and disable."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (rounded-ui-window-mode 1)
+      (should (equal (window-margins) '(1 . 1)))
+      (set-window-margins nil 3 1)
+      (rounded-ui--inline-sync)
+      (should (equal (window-margins) '(3 . nil)))
+      (set-window-margins nil nil nil)
+      (rounded-ui--inline-sync)
+      (should (equal (window-margins) '(1 . 1)))
+      (set-window-margins nil 1 2)
+      (rounded-ui-window-mode -1)
+      (should (equal (window-margins) '(nil . 2))))))
 
 (ert-deftest rounded-ui-inline-shared-fringes ()
   "Draw both sides independently of the fringe widths in each view."

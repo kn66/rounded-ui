@@ -78,43 +78,78 @@ If unspecified, mix 25% of the default foreground into the background."
 (defvar rounded-ui--inline-cache (make-hash-table :test 'equal)
   "Recent SVG edges, shared across splits and tab changes.")
 
+(cl-defstruct rounded-ui--margin-state
+  "BUFFER owns the reserved columns.  Persistent FRINGES belong to the window."
+  buffer fringes)
+
 (defvar rounded-ui--side-margins (make-hash-table :test 'eq :weakness 'key)
-  "Windows with reserved margins, mapped to their original fringe settings.")
+  "Window to `rounded-ui--margin-state' for reserved margins.")
+
+(defun rounded-ui--owned-margins (window)
+  "Return the margin reservation for WINDOW's current buffer, if any."
+  (let ((saved (gethash window rounded-ui--side-margins)))
+    (and saved (eq (rounded-ui--margin-state-buffer saved) (window-buffer window))
+         saved)))
+
+(defun rounded-ui--keep-margins (set-buffer window buffer &optional keep-margins)
+  "Transfer reserved columns when SET-BUFFER preserves WINDOW's margins."
+  (let* ((target (or window (selected-window)))
+         (saved (and keep-margins (rounded-ui--owned-margins target))))
+    (prog1 (funcall set-buffer window buffer keep-margins)
+      (when (and saved (window-live-p target)
+                 (eq saved (gethash target rounded-ui--side-margins)))
+        (setf (rounded-ui--margin-state-buffer saved) (window-buffer target))))))
 
 (defun rounded-ui--inherit-margins (split &optional window &rest args)
   "Track margins copied by SPLIT from WINDOW into a new window."
   (let* ((source (or window (selected-window)))
-         (saved (gethash source rounded-ui--side-margins))
+         (saved (rounded-ui--owned-margins source))
          (new (apply split window args)))
     (when (and saved (window-live-p new)
+               (eq (rounded-ui--margin-state-buffer saved) (window-buffer new))
                (equal (window-margins new) '(1 . 1)))
-      (puthash new saved rounded-ui--side-margins))
+      ;; A split copies fringe placement but can reset persistence.
+      (pcase-let ((`(,left ,right ,outside ,_) (rounded-ui--margin-state-fringes saved)))
+        (puthash new
+                 (make-rounded-ui--margin-state
+                  :buffer (window-buffer new)
+                  :fringes (list left right outside (nth 3 (window-fringes new))))
+                 rounded-ui--side-margins)))
     new))
 
 (defun rounded-ui--release-margins (window saved)
   "Release our columns in WINDOW and restore SAVED fringe placement."
   (remhash window rounded-ui--side-margins)
   (when (window-live-p window)
-    (when (equal (window-margins window) '(1 . 1))
-      (set-window-margins window nil nil))
-    (pcase-let ((`(,left ,right ,outside ,persistent) saved))
-      (when (and outside (equal (window-fringes window)
-                                (list left right nil persistent)))
-        (apply #'set-window-fringes window saved)))))
+    (let ((owned (eq (rounded-ui--margin-state-buffer saved) (window-buffer window)))
+          (fringes (rounded-ui--margin-state-fringes saved)))
+      (when owned
+        (pcase-let ((`(,left . ,right) (window-margins window)))
+          (when (or (eq left 1) (eq right 1))
+            (set-window-margins window (unless (eq left 1) left)
+                                (unless (eq right 1) right)))))
+      (pcase-let ((`(,left ,right ,outside ,persistent) fringes))
+        (when (and outside (or owned persistent)
+                   (equal (window-fringes window) (list left right nil persistent)))
+          (apply #'set-window-fringes window fringes))))))
 
 (defun rounded-ui--reserve-margins (window)
   "Use one empty column at each outer edge of WINDOW for vertical rules."
-  (let ((saved (gethash window rounded-ui--side-margins)))
-    (when (and saved (not (equal (window-margins window) '(1 . 1))))
-      (rounded-ui--release-margins window saved))
-    (or (gethash window rounded-ui--side-margins)
+  (or (and (equal (window-margins window) '(1 . 1))
+           (rounded-ui--owned-margins window))
+      (progn
+        (when-let* ((saved (gethash window rounded-ui--side-margins)))
+          (rounded-ui--release-margins window saved))
         (when (and (equal (window-margins window) '(nil . nil))
                    (set-window-margins window 1 1))
-          (puthash window (rounded-ui--inner-fringes window)
+          (puthash window
+                   (make-rounded-ui--margin-state
+                    :buffer (window-buffer window)
+                    :fringes (rounded-ui--inner-fringes window))
                    rounded-ui--side-margins)))))
 
 (defvar-local rounded-ui--org-view nil
-  "Last visible Org range and modification tick decorated in this buffer.")
+  "Last decorated Org range and tick, or `partial' if folds skipped text.")
 
 (defun rounded-ui--org-prefix (value marks)
   "Return a replacement for Org prefix VALUE, or nil to leave it alone.
@@ -126,18 +161,30 @@ Save the original string on the margin marks for removal when MARKS is nil."
      ((or (string-empty-p value) (eq (get-text-property 0 'face value) 'org-indent))
       (concat (propertize marks 'rounded-ui-original value) value)))))
 
+(defun rounded-ui--org-prefix-range (start end marks)
+  "Apply MARKS to Org prefixes from START to END, or restore them if nil."
+  (dolist (prop '(line-prefix wrap-prefix))
+    (let ((pos start))
+      (while (< pos end)
+        (let ((next (next-single-property-change pos prop nil end))
+              (prefix (rounded-ui--org-prefix (get-text-property pos prop) marks)))
+          (when prefix (put-text-property pos next prop prefix))
+          (setq pos next))))))
+
 (defun rounded-ui--org-prefixes (start end marks)
-  "Compose visible Org prefixes with MARKS, or restore them from START to END."
+  "Compose visible Org prefixes with MARKS, or restore them from START to END.
+Return non-nil if any hidden text was skipped."
   (with-silent-modifications
-    (dolist (prop '(line-prefix wrap-prefix))
-      (let ((pos start))
-        (while (< pos end)
-          (if (and marks (invisible-p pos))
-              (setq pos (next-single-char-property-change pos 'invisible nil end))
-            (let ((next (next-single-property-change pos prop nil end))
-                  (prefix (rounded-ui--org-prefix (get-text-property pos prop) marks)))
-              (when prefix (put-text-property pos next prop prefix))
-              (setq pos next))))))))
+    (let (skipped)
+      (while (< start end)
+        (let ((limit (if marks
+                         (next-single-char-property-change start 'invisible nil end)
+                       end)))
+          (if (and marks (invisible-p start))
+              (setq skipped t)
+            (rounded-ui--org-prefix-range start limit marks))
+          (setq start limit)))
+      skipped)))
 
 (defun rounded-ui--org-edges (window)
   "Decorate newly visible or reindented Org lines in WINDOW."
@@ -149,36 +196,46 @@ Save the original string on the margin marks for removal when MARKS is nil."
     (let ((start (max (point-min) (window-start window)))
           (end (min (point-max) (or (window-end window t) (window-start window)))))
       (unless (equal rounded-ui--org-view (list start end (buffer-modified-tick)))
-        (rounded-ui--org-prefixes start end marks)
-        (setq rounded-ui--org-view (list start end (buffer-modified-tick)))))))
+        ;; Removing a fold overlay need not change the buffer tick.
+        (setq rounded-ui--org-view
+              (if (rounded-ui--org-prefixes start end marks)
+                  'partial
+                (list start end (buffer-modified-tick))))))))
 
 (defun rounded-ui--remove-prefix (buffer entry)
   "Restore BUFFER's prefixes only while they still match ENTRY."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (face-remap-remove-relative (nth 4 entry))
-      (when rounded-ui--org-view
-        (save-restriction
-          (widen)
-          (rounded-ui--org-prefixes (point-min) (point-max) nil))
-        (kill-local-variable 'rounded-ui--org-view))
-      (when (eq line-prefix (nth 1 entry))
-        (buffer-local-restore-state (nth 2 entry)))
-      (when (and (nth 3 entry) (eq wrap-prefix (nth 1 entry)))
-        (buffer-local-restore-state (nth 3 entry)))))
+      (pcase-let ((`(,_ ,prefix ,line-state ,wrap-state ,cookie) entry))
+        (face-remap-remove-relative cookie)
+        (when rounded-ui--org-view
+          (save-restriction
+            (widen)
+            (rounded-ui--org-prefixes (point-min) (point-max) nil))
+          (kill-local-variable 'rounded-ui--org-view))
+        (when (eq line-prefix prefix)
+          (buffer-local-restore-state line-state))
+        (when (and wrap-state (eq wrap-prefix prefix))
+          (buffer-local-restore-state wrap-state)))))
   (remhash buffer rounded-ui--inline-prefixes))
+
+(defvar rounded-ui--external-prefixes (make-hash-table :test 'eq)
+  "Eligible buffers where an external line prefix prevented decoration.")
 
 (defun rounded-ui--sync-prefixes (layouts)
   "Apply LAYOUTS mapping each visible buffer to a column width or `skip'."
   (maphash (lambda (buffer entry)
              (unless (and (equal (car entry) (alist-get buffer layouts))
-                          (eq (nth 1 entry) (buffer-local-value 'line-prefix buffer)))
+                          (eq (nth 1 entry) (buffer-local-value 'line-prefix buffer))
+                          (buffer-local-value 'wrap-prefix buffer))
                (rounded-ui--remove-prefix buffer entry)))
            rounded-ui--inline-prefixes)
+  (clrhash rounded-ui--external-prefixes)
   (pcase-dolist (`(,buffer . ,layout) layouts)
     (when (and (integerp layout) (not (gethash buffer rounded-ui--inline-prefixes)))
       (with-current-buffer buffer
-        (unless line-prefix
+        (if line-prefix
+            (puthash buffer t rounded-ui--external-prefixes)
           (let ((prefix (rounded-ui--sides layout 'rounded-ui-window-side 0)))
             (puthash buffer (list layout prefix
                                   (buffer-local-set-state line-prefix prefix)
@@ -215,11 +272,16 @@ Save the original string on the margin marks for removal when MARKS is nil."
 (defvar rounded-ui--mode-line-formats (make-hash-table :test 'eq :weakness 'key)
   "Buffer mode line format at the last layout of each decorated window.")
 
-(defun rounded-ui--check-mode-line (window)
-  "Request layout after WINDOW displays a different mode line."
-  (unless (eq mode-line-format
-              (gethash window rounded-ui--mode-line-formats mode-line-format))
-    (set-frame-window-state-change (window-frame window) t)))
+(defun rounded-ui--check-inline-layout (window)
+  "Request layout when WINDOW's mode line or prefix ownership changes."
+  (let ((entry (gethash (current-buffer) rounded-ui--inline-prefixes)))
+    (when (or (not (eq mode-line-format
+                       (gethash window rounded-ui--mode-line-formats mode-line-format)))
+              (if entry
+                  (or (not (eq line-prefix (nth 1 entry))) (not wrap-prefix))
+                (and (not line-prefix)
+                     (gethash (current-buffer) rounded-ui--external-prefixes))))
+      (set-frame-window-state-change (window-frame window) t))))
 
 (defun rounded-ui--capsule-key (window width bg border format)
   "Choose dimensions, colors and rendering for WINDOW's mode line FORMAT.
@@ -261,7 +323,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
          (face (list :background bg :box nil :overline nil :underline nil))
          (rules (list :overline nil :underline nil
                       :box (list :line-width '(0 . -1) :color stroke)))
-         (body (append (list :background fill) rules))
+         (body (cl-list* :background fill rules))
          (caps (with-memoization (gethash key rounded-ui--inline-cache)
                  (rounded-ui--caps height radius fill face stroke)))
          (columns (/ (- width (* 2 radius)) char-width))
@@ -389,7 +451,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
                  (layout (and bg (not (window-parameter window 'window-side))
                               (or (equal margins '(nil . nil))
                                   (and (equal margins '(1 . 1))
-                                       (gethash window rounded-ui--side-margins)))
+                                       (rounded-ui--owned-margins window)))
                               (frame-char-width frame))))
             (when layout (push window candidates))
             (setf (alist-get buffer layouts)

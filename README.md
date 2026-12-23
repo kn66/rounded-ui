@@ -90,9 +90,10 @@ The vertical borders use the background of a one-pixel-wide character
 in each margin. They follow the height of each row without adding space
 between candidates.
 
-The corners use elliptical arcs. Changing their horizontal radius leaves
-the top and bottom edges at 4 px each, or less for small fonts. When text
-fills a popup, it can grow by up to 8 px to keep the last line visible.
+Popups use the same circular corners as windows and the minibuffer.
+The default 6 px radius needs 7 px at each edge. When text fills a popup,
+the frame can grow by 14 px to keep the last line visible. Larger radii
+need more space.
 Popups above the input grow upward. Stacked popups shift to make room for
 the added border height.
 
@@ -178,7 +179,7 @@ enabling `rounded-ui-window-mode`. Dimensions are in pixels.
 | `rounded-ui-radius` | `nil` | Minibuffer corner radius |
 | `rounded-ui-padding` | `nil` | Horizontal padding inside the border |
 | `rounded-ui-inset` | `nil` | Space outside the minibuffer border |
-| `rounded-ui-child-radius` | `6` | Horizontal popup corner radius |
+| `rounded-ui-child-radius` | `6` | Popup corner radius |
 | `rounded-ui-grow-child-frames` | `t` | Allow popups to grow vertically |
 
 Set the first three options to `nil` for [automatic spacing](#spacing).

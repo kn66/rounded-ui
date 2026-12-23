@@ -47,6 +47,7 @@ hold the last values installed by this mode.  Prospects-height holds
 
 ;;;; Candidate detection and edits
 
+(defvar minibuffer-depth-overlay)
 (defvar icomplete-overlay)
 (defvar icomplete-prospects-height)
 
@@ -207,7 +208,7 @@ match the values applied by Rounded UI."
 (defun rounded-ui--put (window state start property text &optional end)
   "Display TEXT via PROPERTY on an overlay specific to WINDOW.
 The overlay runs from START to END, which defaults to START.  Record it in
-STATE for removal on the next redraw."
+STATE for removal on the next redraw.  Return the overlay."
   (let ((overlay (make-overlay start (or end start))))
     (overlay-put overlay 'window window)
     (overlay-put overlay property text)
@@ -243,30 +244,34 @@ LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
                (parent (frame-parent frame))
                (size (rounded-ui--size frame))
                (pos (frame-position frame))
-               (height (cdr size))
+               (expanded (equal size (rounded-ui--state-expanded state)))
+               (height (if expanded (rounded-ui--state-original-height state)
+                         (cdr size)))
                (key (rounded-ui--state-key state))
                (`(,rows ,remainder) (cl-floor height line-height))
-               (extra (* 2 edge-height)))
+               (target (+ height (* 2 edge-height)))
+               (delta (- target (cdr size))))
     (unless (equal pos (rounded-ui--state-placed state))
       (setf (rounded-ui--state-origin state) pos))
 
-    (unless (equal size (rounded-ui--state-expanded state))
+    (unless expanded
       (when (and key
                  (/= (window-body-height window t)
                      (rounded-ui--redraw-key-height key)))
         (rounded-ui--clear state)
         (setf (rounded-ui--state-key state) nil))
+      (setf (rounded-ui--state-expanded state) nil))
 
-      (setf (rounded-ui--state-expanded state) nil)
-      (when (and rounded-ui-grow-child-frames (> rows 0)
-                 (zerop remainder)
-                 (rounded-ui--popup-full-p window state rows height)
-                 (<= (+ (frame-pixel-height frame) extra)
-                     (frame-pixel-height parent)))
-        (setf (rounded-ui--state-original-height state) height)
-        (let ((window-min-height 1))
-          (set-frame-height frame (+ height extra) nil t))
-        (setf (rounded-ui--state-expanded state) (rounded-ui--size frame))))))
+    (when (and rounded-ui-grow-child-frames (not (zerop delta))
+               (or expanded
+                   (and (> rows 0) (zerop remainder)
+                        (rounded-ui--popup-full-p window state rows height)))
+               (<= (+ (frame-pixel-height frame) delta)
+                   (frame-pixel-height parent)))
+      (setf (rounded-ui--state-original-height state) height)
+      (let ((window-min-height 1))
+        (set-frame-height frame target nil t))
+      (setf (rounded-ui--state-expanded state) (rounded-ui--size frame)))))
 
 (defun rounded-ui--extra-height (window state)
   "Return the height in pixels added to WINDOW's frame according to STATE."
@@ -416,11 +421,16 @@ CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
                (footer (rounded-ui--state-footer state)))
     (save-excursion
       (goto-char (window-start window))
-      (if (eq (cdr candidates) 'after-string)
-          (let ((overlay (car candidates)))
-            (rounded-ui--edit state overlay 'before-string
-                              (concat top
-                                      (overlay-get overlay 'before-string))))
+      (if-let* ((overlay
+                 (cond
+                  ((eq (cdr candidates) 'after-string) (car candidates))
+                  ((and (window-minibuffer-p window)
+                        (bound-and-true-p minibuffer-depth-overlay)
+                        (eq (overlay-buffer minibuffer-depth-overlay) (current-buffer))
+                        (eq (overlay-start minibuffer-depth-overlay) (point)))
+                   minibuffer-depth-overlay))))
+          (rounded-ui--edit state overlay 'before-string
+                            (concat top (overlay-get overlay 'before-string)))
         (rounded-ui--put window state (point) 'before-string top))
 
       (rounded-ui--draw-sides window state side)
@@ -434,8 +444,8 @@ CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
 
 ;;;; Window layout
 
-(defconst rounded-ui--max-popup-edge-height 4
-  "Maximum height in pixels of each horizontal popup edge.")
+(defconst rounded-ui--min-popup-edge-height 4
+  "Minimum height in pixels of each horizontal popup edge for normal fonts.")
 
 (defconst rounded-ui--min-body-width 17
   "Minimum text width in pixels required to draw the border.")
@@ -479,8 +489,9 @@ The final body and window widths depend on the margins and popup size."
      :popup popup :radius radius :padding margin
      :inner-fringe (and aligned (max 1 (- padding margin)))
      :line-height line-height :shift (mod (- margin) char-width)
-     :edge-height (cond (popup (min rounded-ui--max-popup-edge-height char-width
-                                    (1+ (/ line-height 4))))
+     :edge-height (cond (popup (max (1+ radius)
+                                    (min rounded-ui--min-popup-edge-height
+                                         char-width (1+ (/ line-height 4)))))
                         (aligned (1+ (rounded-ui--auto-radius line-height)))
                         (t line-height))
      :inset (cond ((or popup aligned) 0)

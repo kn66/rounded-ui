@@ -354,9 +354,16 @@ Restore the original mode line only while STATE owns its replacement."
       (setf (rounded-ui--state-footer state) nil))
      ((or (not owned) (not (equal geometry previous)))
       (let* ((width (rounded-ui--geometry-window-width geometry))
-             (image (rounded-ui--tile geometry 'footer 0 width))
+             ;; Emacs crops wide images to reserve space for the mode
+             ;; line's box, even when the image face has no box.
+             (padding (rounded-ui--geometry-padding geometry))
+             (split (- width padding))
              (face '(:height 1 :box nil :underline nil :overline nil))
-             (replacement (list (propertize " " 'display image 'face face))))
+             (replacement
+              (list (propertize " " 'face face 'display
+                                (rounded-ui--tile geometry 'footer 0 split))
+                    (propertize " " 'face face 'display
+                                (rounded-ui--tile geometry 'footer split padding)))))
         (set-window-parameter window 'mode-line-format replacement)
         (setf (rounded-ui--state-footer state)
               (list override replacement geometry)))))))

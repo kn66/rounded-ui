@@ -131,19 +131,18 @@ edge with rounded corners at the top of the window. The bottom edge
 appears only when the mode line is free. Each edge uses up to 20 pixels
 of vertical space. Side windows and very small windows skip these edges.
 
-The window's side borders curve into a one-pixel line below the mode
-line. A separator above the mode line uses the same border color.
-Both lines follow the active or inactive window border color.
-The mode supports standard and custom mode lines. It keeps
-the buffer's `mode-line-format` intact, including segment colors, images
-and mouse bindings. Custom mode lines such as doom-modeline and moody
-need no integration code. A window-specific `mode-line-format` parameter
-takes precedence.
+When a header line or mode line is present, the side borders curve
+around its outer corners. A one-pixel separator divides the line from
+the buffer. Both use the active or inactive window border color.
+The mode keeps the buffer's `header-line-format` and `mode-line-format`
+intact, including segment colors, images, and mouse bindings.
+Custom mode lines such as doom-modeline and moody need no integration code.
+Window-specific format parameters take precedence.
 
 The rounded ends take space on both sides. Narrow windows and formats
 that align text to the full window width can truncate the last fields.
-Set `rounded-ui-mode-line-radius` to `nil` before enabling the mode to
-leave mode lines unchanged.
+Set `rounded-ui-header-line-radius` or `rounded-ui-mode-line-radius` to
+`nil` before enabling the mode to leave that line unchanged.
 
 The sides use the same narrow spaces as the minibuffer. Each window
 reserves one column on each side, leaving two fewer columns for text.
@@ -191,6 +190,7 @@ The popup radius stays below one character width.
 | --- | --- | --- |
 | `rounded-ui-window-gap` | `6` | Frame padding and window gaps in pixels, or `nil` to keep existing settings |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
+| `rounded-ui-header-line-radius` | `8` | Header line radius, capped at half its height |
 | `rounded-ui-mode-line-radius` | `8` | Mode line radius, capped at half its height |
 
 ### Colors

@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Draw SVG edges in vacant window lines and vertical rules in margins.
-;; Round mode lines while preserving custom formats and prefixes.
+;; Round header and mode lines while preserving custom formats and prefixes.
 ;; The entry point in rounded-ui.el manages the global mode and hooks.
 
 ;;; Code:
@@ -26,6 +26,11 @@ The bottom divider also separates the last window from the minibuffer."
 (defcustom rounded-ui-window-radius 12
   "Outer corner radius in pixels for ordinary windows."
   :type 'natnum :group 'rounded-ui)
+
+(defcustom rounded-ui-header-line-radius 8
+  "Top corner radius for header lines in pixels, or nil to leave them alone."
+  :type '(choice (const :tag "Disabled" nil) natnum)
+  :group 'rounded-ui)
 
 (defcustom rounded-ui-mode-line-radius 8
   "Bottom corner radius for mode lines in pixels, or nil to leave them alone."
@@ -269,68 +274,77 @@ Return non-nil if any hidden text was skipped."
   (cadar (get 'mode-line-format 'standard-value))
   "The factory mode line, independent of the user's default format.")
 
-(defvar rounded-ui--mode-line-formats (make-hash-table :test 'eq :weakness 'key)
-  "Buffer mode line format at the last layout of each decorated window.")
+(defvar rounded-ui--line-formats (make-hash-table :test 'eq :weakness 'key)
+  "Window to (HEADER-FORMAT . MODE-FORMAT) at the last layout.")
 
 (defun rounded-ui--check-inline-layout (window)
-  "Request layout when WINDOW's mode line or prefix ownership changes."
-  (let ((entry (gethash (current-buffer) rounded-ui--inline-prefixes)))
-    (when (or (not (eq mode-line-format
-                       (gethash window rounded-ui--mode-line-formats mode-line-format)))
+  "Request layout when WINDOW's line formats or prefix ownership changes."
+  (let ((entry (gethash (current-buffer) rounded-ui--inline-prefixes))
+        (formats (gethash window rounded-ui--line-formats)))
+    (when (or (and formats
+                   (or (not (eq header-line-format (car formats)))
+                       (not (eq mode-line-format (cdr formats)))))
               (if entry
                   (or (not (eq line-prefix (nth 1 entry))) (not wrap-prefix))
                 (and (not line-prefix)
                      (gethash (current-buffer) rounded-ui--external-prefixes))))
       (set-frame-window-state-change (window-frame window) t))))
 
-(defun rounded-ui--capsule-key (window width bg border format)
-  "Choose dimensions, colors and rendering for WINDOW's mode line FORMAT.
-WIDTH is in pixels.  BG and BORDER are the surrounding window colors."
+(defun rounded-ui--capsule-key (window width bg border param format
+                                     max-radius changed)
+  "Choose dimensions and colors for WINDOW's PARAM with buffer FORMAT.
+WIDTH is in pixels.  BG and BORDER are the surrounding window colors.
+MAX-RADIUS bounds the corners.  CHANGED means FORMAT was replaced."
   (let* ((frame (window-frame window))
          (char-width (frame-char-width frame))
-         (standard (or (equal format rounded-ui--standard-mode-line)
-                       (equal format (list rounded-ui--standard-mode-line))))
-         (face (if (or (eq window (frame-selected-window frame))
-                       (not mode-line-in-non-selected-windows))
-                   'mode-line-active 'mode-line-inactive))
-         ;; Start a new format at its face height.  Reusing a taller cap would
-         ;; prevent the line from shrinking when a package removes its icons.
-         (previous (gethash window rounded-ui--mode-line-formats format))
+         (header (eq param 'header-line-format))
+         (standard (and (not header)
+                        (or (equal format rounded-ui--standard-mode-line)
+                            (equal format (list rounded-ui--standard-mode-line)))))
+         (active (or (eq window (frame-selected-window frame))
+                     (and (not header) (not mode-line-in-non-selected-windows))))
+         (face (if header
+                   (if active 'header-line-active 'header-line-inactive)
+                 (if active 'mode-line-active 'mode-line-inactive)))
          (box (face-attribute face :box frame 'default))
          (line (if (consp box) (or (plist-get box :line-width) 1) (if box 1 0)))
          (font-height (window-font-height window face))
-         (height (if (or standard (not (eq format previous)))
+         ;; A taller cap must not prevent shrinking after a format change.
+         (height (if (or standard changed)
                      (+ font-height (* 2 (max 0 (if (consp line) (cdr line) line))))
-                   (max font-height (window-mode-line-height window))))
-         (radius (min rounded-ui-mode-line-radius (/ height 2))))
+                   (max font-height (if header (window-header-line-height window)
+                                      (window-mode-line-height window)))))
+         (radius (min max-radius (/ height 2))))
     (when (and (> radius 0) (>= width (+ (* 2 radius) char-width)))
       (list width char-width height radius bg
             (rounded-ui--svg-color (face-background face frame 'default) frame)
-            border standard))))
+            border standard param (if header face t)))))
 
-(defun rounded-ui--capsule-text (face)
-  "Apply FACE over the mode line's individual field faces."
-  (let ((text (format-mode-line mode-line-format t)))
+(defun rounded-ui--capsule-text (param base face)
+  "Format PARAM with BASE and apply FACE over individual field faces."
+  (let ((text (format-mode-line (symbol-value param) base)))
     (add-face-text-property 0 (length text) face nil text)
     ;; Emacs interprets percent escapes again in an :eval result.
     (replace-regexp-in-string "%" "\\&\\&" text t)))
 
-(defun rounded-ui--capsule (width char-width height radius bg fill stroke standard)
-  "Fit live mode line text between two caps in WIDTH pixels.
+(defun rounded-ui--capsule (width char-width height radius bg fill stroke standard param base)
+  "Fit live text from PARAM with BASE face between two caps in WIDTH pixels.
 CHAR-WIDTH bounds the text.  HEIGHT, RADIUS, BG and FILL describe the caps.
 STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
-  (let* ((key (list 'caps height radius bg fill stroke))
+  (let* ((key (list 'caps param height radius bg fill stroke))
          (face (list :background bg :box nil :overline nil :underline nil))
          (rules (list :overline nil :underline nil
                       :box (list :line-width '(0 . -1) :color stroke)))
          (body (cl-list* :background fill rules))
          (caps (with-memoization (gethash key rounded-ui--inline-cache)
-                 (rounded-ui--caps height radius fill face stroke)))
+                 (rounded-ui--caps height radius fill face stroke
+                                   (eq param 'header-line-format))))
          (columns (/ (- width (* 2 radius)) char-width))
          (gap (propertize " " 'face body
                           'display `(space :align-to (+ left-margin (,(- width radius)))))))
     (list (car caps)
-          `(,(- columns) (:eval (rounded-ui--capsule-text ',(if standard body rules))))
+          `(,(- columns) (:eval (rounded-ui--capsule-text
+                                ',param ',base ',(if standard body rules))))
           gap (cdr caps))))
 
 (defun rounded-ui--inline-format (param key)
@@ -343,7 +357,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
     (list (list param param edge))))
 
 (defun rounded-ui--inline-window (window bg)
-  "Decorate free lines and the mode line in WINDOW on BG."
+  "Decorate header and mode lines in WINDOW on BG."
   (let* ((old (gethash window rounded-ui--inline-lines))
          (width (- (window-pixel-width window) (window-right-divider-width window)))
          (fringes (window-fringes window))
@@ -355,18 +369,24 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
                         (> width (* 2 (+ 1 (max 4 radius)
                                          (max (car fringes) (cadr fringes)))))
                         (list width (car fringes) (cadr fringes) radius bg border)))
+         (previous (gethash window rounded-ui--line-formats))
+         (buffer (window-buffer window))
+         (formats (cons (buffer-local-value 'header-line-format buffer)
+                        (buffer-local-value 'mode-line-format buffer)))
          entries)
     (dolist (param '(header-line-format mode-line-format))
-      (let* ((value (buffer-local-value param (window-buffer window)))
-             (capsule (and eligible (eq param 'mode-line-format)
-                           rounded-ui-mode-line-radius value
-                           (rounded-ui--capsule-key window width bg border value)))
+      (let* ((header (eq param 'header-line-format))
+             (value (if header (car formats) (cdr formats)))
+             (limit (if header rounded-ui-header-line-radius rounded-ui-mode-line-radius))
+             (prior (if header (car previous) (cdr previous)))
+             (capsule (and eligible value limit
+                           (rounded-ui--capsule-key
+                            window width bg border param value limit
+                            (and previous (not (eq prior value))))))
              (key (or capsule (and (not value) edge-key)))
              (entry (assq param old))
              (current (window-parameter window param))
              (owned (and entry (eq current (nth 2 entry)))))
-        (when (eq param 'mode-line-format)
-          (puthash window value rounded-ui--mode-line-formats))
         (cond
          ((null key)
           (when owned (set-window-parameter window param nil)))
@@ -379,6 +399,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
                           (rounded-ui--inline-format param key))))
             (set-window-parameter window param format)
             (push (list param key format) entries))))))
+    (puthash window formats rounded-ui--line-formats)
     (if entries (puthash window entries rounded-ui--inline-lines)
       (remhash window rounded-ui--inline-lines))))
 
@@ -485,8 +506,8 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
              (when (and (window-live-p window)
                         (window-parameter window 'rounded-ui-active))
                (set-window-parameter window 'rounded-ui-active nil)))
-           rounded-ui--mode-line-formats)
-  (clrhash rounded-ui--mode-line-formats)
+           rounded-ui--line-formats)
+  (clrhash rounded-ui--line-formats)
   (clrhash rounded-ui--inline-lines)
   (clrhash rounded-ui--inline-cache)
   (rounded-ui--sync-prefixes nil)

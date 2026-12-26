@@ -72,29 +72,30 @@ Return COLOR unchanged if Emacs cannot resolve it."
 
 ;;; Border rendering
 
-(defun rounded-ui--cap (height radius fill face right &optional stroke)
+(defun rounded-ui--cap (height radius fill face right &optional stroke top)
   "Return a display string for a rounded end with color FILL on FACE.
 HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
 non-nil, or the left end otherwise.  With STROKE, join the window sides
-to the bottom border and draw a separator across the top."
+to the bottom border and draw a separator across the top.  TOP mirrors
+this outline vertically for a header line."
   (let ((svg (svg-create radius height))
         (x (if right (- radius) 0)))
     (if stroke
         (let ((corner (- radius 0.5)))
-          (svg-rectangle svg (+ x 0.5) (- radius)
+          (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))
                          (* 2 corner) (+ height corner)
                          :rx corner :ry corner :fill fill :stroke stroke)
-          (svg-rectangle svg 0 0 radius 1 :fill stroke))
+          (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke))
       (svg-rectangle svg x 0 (* 2 radius) height
                      :rx radius :ry radius :fill fill :stroke "none"))
     (propertize " " 'face face
                 'display (svg-image svg :ascent 'center :scale 1))))
 
-(defun rounded-ui--caps (height radius fill face &optional stroke)
-  "Return the (LEFT . RIGHT) pair of rounded ends for a tab or mode line.
-Pass HEIGHT, RADIUS, FILL, FACE and STROKE to `rounded-ui--cap'."
-  (cons (rounded-ui--cap height radius fill face nil stroke)
-        (rounded-ui--cap height radius fill face t stroke)))
+(defun rounded-ui--caps (height radius fill face &optional stroke top)
+  "Return the (LEFT . RIGHT) pair of rounded ends for a tab, header or mode line.
+Pass HEIGHT, RADIUS, FILL, FACE, STROKE and TOP to `rounded-ui--cap'."
+  (cons (rounded-ui--cap height radius fill face nil stroke top)
+        (rounded-ui--cap height radius fill face t stroke top)))
 
 (cl-defstruct rounded-ui--geometry
   "Pixel dimensions and colors used to draw a window border.

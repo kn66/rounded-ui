@@ -700,6 +700,32 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
         (should (pcase (pos-visible-in-window-p (- (point-max) 3) window t)
                   (`(,_ ,_) t)))))))
 
+(ert-deftest rounded-ui-popup-prefixed-border ()
+  "Keep the border continuous across indented wraps and short spacer rows."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup
+      (frame window 32 6 (left-fringe . 0) (right-fringe . 0)
+             (vertical-scroll-bars . nil))
+    (setq-local mode-line-format nil truncate-lines nil
+                line-prefix '(space :height (1) :width 1)
+                wrap-prefix line-prefix)
+    (let ((spacer (propertize "\n" 'face '(:height 0.3)))
+          (window-min-height 1))
+      (insert spacer "Title\n" spacer (make-string 30 ?x) "\n" spacer
+              "Reference" spacer spacer)
+      (goto-char (point-min))
+      (set-window-buffer window (current-buffer))
+      (set-frame-height frame (cdr (window-text-pixel-size window)) nil t)
+      (rounded-ui-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (let ((column (frame-char-width frame))
+            (edge (window-mode-line-height window)))
+        (should (posn-image (posn-at-x-y (1+ column) 0 window t)))
+        (should (= column (car (pos-visible-in-window-p (point-min) window t))))
+        (dolist (x (list 0 (1- (window-pixel-width window))))
+          (cl-loop for y from edge below (window-body-height window t)
+                   do (should (posn-string (posn-at-x-y x y window t)))))))))
+
 (ert-deftest rounded-ui-reopen-popup ()
   "Redraw both sides of a reopened popup as its line prefix changes."
   (skip-unless (rounded-ui-test--svg-display-p))

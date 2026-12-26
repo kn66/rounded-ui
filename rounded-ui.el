@@ -55,23 +55,34 @@ hold the last values installed by this mode.  Prospects-height holds
   "Return (OVERLAY . PROPERTY) for the completion list, or nil.
 Vertical Icomplete uses `after-string'.  Other supported overlays
 supply candidates in `before-string' at the end of the buffer."
-  (if (and (bound-and-true-p icomplete-vertical-mode)
+  (or (cl-loop for overlay in (overlays-in (point-max) (point-max))
+               for text = (overlay-get overlay 'before-string)
+               when (and (= (overlay-start overlay) (point-max))
+                         (stringp text)
+                         (string-match-p (rx bos " " eol) text)
+                         (get-text-property 0 'cursor text))
+               return (cons overlay 'before-string))
+      (and (bound-and-true-p icomplete-vertical-mode)
            (bound-and-true-p icomplete-overlay)
            (eq (overlay-buffer icomplete-overlay) (current-buffer))
-           (stringp (overlay-get icomplete-overlay 'after-string)))
-      (cons icomplete-overlay 'after-string)
-    (cl-loop for overlay in (overlays-in (point-max) (point-max))
-             for text = (overlay-get overlay 'before-string)
-             when (and (= (overlay-start overlay) (point-max))
-                       (stringp text)
-                       (string-match-p (rx bos " " eol) text)
-                       (get-text-property 0 'cursor text))
-             return (cons overlay 'before-string))))
+           (stringp (overlay-get icomplete-overlay 'after-string))
+           (cons icomplete-overlay 'after-string))))
 
-(defun rounded-ui--edit (state overlay property text)
-  "Set PROPERTY on OVERLAY to TEXT and record the change in STATE."
-  (let ((original (cl-shiftf (overlay-get overlay property) text)))
-    (push (list overlay property original text) (rounded-ui--state-edits state))))
+(defun rounded-ui--edit (state overlay property value)
+  "Set PROPERTY on OVERLAY to VALUE and record the change in STATE."
+  (let ((original (cl-shiftf (overlay-get overlay property) value)))
+    (push (list overlay property original value) (rounded-ui--state-edits state))))
+
+(defun rounded-ui--isolate-icomplete (state)
+  "Keep Icomplete in the original minibuffer while STATE draws popup candidates.
+Icomplete may remain active after Fido is disabled.  Its after-string
+would otherwise appear before the popup's list at the same position."
+  (when-let* ((mini (active-minibuffer-window))
+              ((bound-and-true-p icomplete-overlay))
+              ((eq (overlay-buffer icomplete-overlay) (window-buffer mini)))
+              ((eq (window-buffer mini) (rounded-ui--state-buffer state)))
+              ((not (overlay-get icomplete-overlay 'window))))
+    (rounded-ui--edit state icomplete-overlay 'window mini)))
 
 ;;;; Candidate layout
 
@@ -426,6 +437,9 @@ With a fixed FOOTER, extend SIDE down to it.  Otherwise append BOTTOM."
   "Replace the border overlays in WINDOW using STATE and GEOMETRY.
 CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
   (rounded-ui--clear state)
+  (when (and (not (window-minibuffer-p window))
+             (eq (cdr candidates) 'before-string))
+    (rounded-ui--isolate-icomplete state))
   (pcase-let* ((`(,top ,side ,bottom)
                 (rounded-ui--border-rows state geometry))
                (footer (rounded-ui--state-footer state)))
@@ -639,6 +653,9 @@ to the vertical axis.  Later fits must exclude our margins and footer."
                 ((eq (window-buffer window) (rounded-ui--state-buffer state)))
                 (margins (rounded-ui--popup-margins window state)))
       (rounded-ui--clear state)
+      (with-current-buffer (window-buffer window)
+        (when (eq (cdr (rounded-ui--candidates)) 'before-string)
+          (rounded-ui--isolate-icomplete state)))
       (setf (rounded-ui--state-key state) nil)
       (set-window-margins window (car margins) (cdr margins))
       (rounded-ui--sync-footer window state nil))

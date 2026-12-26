@@ -1147,6 +1147,25 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (redisplay t)
     (should (window-parameter window 'mode-line-format))))
 
+(ert-deftest rounded-ui-popup-footer-box ()
+  "A mode line box must not clip the right corner of a fixed footer."
+  (skip-unless (and (rounded-ui-test--svg-display-p)
+                    (fboundp 'x-export-frames)))
+  (rounded-ui-test--with-popup (frame window 32 6)
+    (setq-local mode-line-format nil truncate-lines nil cursor-type nil)
+    (insert "Reference")
+    (set-window-buffer window (current-buffer))
+    (rounded-ui-mode 1)
+    (let (plain)
+      (dolist (box '(nil (:line-width 1)))
+        (dolist (face '(mode-line mode-line-active mode-line-inactive))
+          (set-face-attribute face frame :box box))
+        (rounded-ui-test--wait-for-layout)
+        (should (> (window-mode-line-height window) 0))
+        (let ((render (secure-hash 'sha256 (x-export-frames frame 'png))))
+          (if box (should (equal plain render))
+            (setq plain render)))))))
+
 (ert-deftest rounded-ui-fixed-popup-bottom ()
   "Keep the popup footer and window height stable while scrolling."
   (skip-unless (rounded-ui-test--svg-display-p))

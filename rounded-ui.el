@@ -245,11 +245,8 @@ LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
                (size (rounded-ui--size frame))
                (pos (frame-position frame))
                (expanded (equal size (rounded-ui--state-expanded state)))
-               ;; Posframe refits the body on input, including our footer in SIZE.
-               (height (cond (expanded (rounded-ui--state-original-height state))
-                             ((and (minibufferp) (rounded-ui--state-footer state))
-                              (window-body-height window t))
-                             (t (cdr size))))
+               (height (if expanded (rounded-ui--state-original-height state)
+                         (cdr size)))
                (key (rounded-ui--state-key state))
                (`(,rows ,remainder) (cl-floor height line-height))
                (target (+ height (* 2 edge-height)))
@@ -463,15 +460,14 @@ CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
 (defun rounded-ui--blend (frame state fringe-color border-color)
   "Apply FRINGE-COLOR and BORDER-COLOR to FRAME.
 Save the original face backgrounds in STATE for restoration on detach."
-  (let ((matte (cons fringe-color border-color)))
-    (unless (equal matte (rounded-ui--state-matte state))
-      (dolist (face '(fringe child-frame-border internal-border))
+  ;; Posframe can reset the border face on every keystroke.
+  (dolist (face '(fringe child-frame-border internal-border))
+    (let ((color (if (eq face 'fringe) fringe-color border-color)))
+      (unless (equal (face-background face frame) color)
         (with-memoization (alist-get face (rounded-ui--state-faces state))
           (face-attribute face :background frame))
-        (set-face-background face (if (eq face 'fringe)
-                                      fringe-color border-color)
-                             frame))
-      (setf (rounded-ui--state-matte state) matte))))
+        (set-face-background face color frame))))
+  (setf (rounded-ui--state-matte state) (cons fringe-color border-color)))
 
 (defun rounded-ui--measure (window)
   "Compute border dimensions and colors for WINDOW before layout.
@@ -625,6 +621,27 @@ text properties alone, while minibuffer candidates are tracked separately."
 
 ;;;; Synchronization hooks
 
+(defun rounded-ui--before-frame-fit
+    (&optional frame _max-height _min-height _max-width min-width only &rest _)
+  "Measure minibuffer popups consistently before Posframe positions FRAME.
+Use MIN-WIDTH for the initial measurement unless ONLY restricts fitting
+to the vertical axis.  Later fits must exclude our margins and footer."
+  (when-let* (((frame-parent frame))
+              (window (frame-root-window frame))
+              ((window-live-p window))
+              ((minibufferp (window-buffer window))))
+    (when-let* ((state (gethash window rounded-ui--windows))
+                ((eq (window-buffer window) (rounded-ui--state-buffer state)))
+                (margins (rounded-ui--popup-margins window state)))
+      (rounded-ui--clear state)
+      (setf (rounded-ui--state-key state) nil)
+      (set-window-margins window (car margins) (cdr margins))
+      (rounded-ui--sync-footer window state nil))
+    ;; A new one-column frame reports zero text width for the candidate list.
+    (when (and (not (eq only 'vertically)) (integerp min-width)
+               (> min-width 1) (= (frame-width frame) 1))
+      (set-frame-width frame min-width))))
+
 (defun rounded-ui--sync (&rest _)
   "Refresh visible popups and the active minibuffer, then anchor them.
 Detach decorations from windows that changed buffers or left the
@@ -743,6 +760,9 @@ See `rounded-ui-window-mode' for ordinary window outlines."
      (rounded-ui--pre-redisplay 0 pre-redisplay-functions)
      (rounded-ui--exit 0 minibuffer-exit-hook)))
 
+  (if rounded-ui-mode
+      (advice-add 'fit-frame-to-buffer-1 :before #'rounded-ui--before-frame-fit)
+    (advice-remove 'fit-frame-to-buffer-1 #'rounded-ui--before-frame-fit))
   (rounded-ui--set-tab-advice rounded-ui-mode)
   (force-mode-line-update t)
   (rounded-ui--sync))

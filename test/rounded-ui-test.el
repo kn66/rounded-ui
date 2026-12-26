@@ -538,6 +538,43 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (should (<= start index (+ start 3)))))
       (should (> body-height (* 3 height))))))
 
+(ert-deftest rounded-ui-minibuffer-popup-refit ()
+  "Keep the size used to position a minibuffer popup stable on first input."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 4)
+    (let (initial refitted)
+      (cl-flet ((fit ()
+                  (fit-frame-to-buffer-1 frame 4 4 30 30)
+                  (cons (frame-pixel-width frame) (frame-pixel-height frame))))
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (setq-local truncate-lines t mode-line-format nil)
+              (set-window-buffer window (current-buffer))
+              (redisplay t)
+              (setq initial (fit))
+              (rounded-ui-mode 1)
+              (rounded-ui-test--wait-for-layout)
+              (insert "l")
+              (setq refitted (fit)
+                    unread-command-events (list 13)))
+          (read-from-minibuffer "M-x ")))
+      (should (equal refitted initial)))))
+
+(ert-deftest rounded-ui-popup-border-refresh ()
+  "Hide the square border again when a popup resets it on input."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 4 (child-frame-border-width . 2))
+    (set-window-buffer window (current-buffer))
+    (set-face-background 'child-frame-border "gray50" frame)
+    (rounded-ui-mode 1)
+    (let ((blended (face-background 'child-frame-border frame)))
+      (should-not (equal blended "gray50"))
+      (set-face-background 'child-frame-border "gray50" frame)
+      (rounded-ui--sync)
+      (should (equal blended (face-background 'child-frame-border frame))))
+    (rounded-ui-mode -1)
+    (should (equal "gray50" (face-background 'child-frame-border frame)))))
+
 (ert-deftest rounded-ui-popup-preserves-row-heights ()
   "Leave room for the inline bottom edge after newline-ended candidates."
   (skip-unless (rounded-ui-test--svg-display-p))

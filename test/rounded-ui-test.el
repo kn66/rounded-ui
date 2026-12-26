@@ -507,6 +507,37 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
        (rounded-ui-mode -1)
        (delete-frame ,frame))))
 
+(ert-deftest rounded-ui-minibuffer-popup ()
+  "Keep the last overlay candidate fully visible above the popup border."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 3)
+    (let ((height (frame-char-height frame))
+          (margins (window-margins (minibuffer-window)))
+          (window-min-height 1)
+          last-row active-margins body-height)
+      (minibuffer-with-setup-hook
+          (lambda ()
+            (setq-local truncate-lines t mode-line-format nil)
+            (overlay-put (make-overlay (point-max) (point-max)) 'before-string
+                         (concat (propertize " " 'cursor t) "\nFirst\nLast\n"))
+            (set-window-buffer window (current-buffer))
+            (set-frame-height frame (* 3 height) nil t)
+            (rounded-ui-mode 1)
+            (rounded-ui-test--wait-for-layout)
+            (setq active-margins (window-margins (active-minibuffer-window))
+                  body-height (window-body-height window t)
+                  last-row (posn-at-x-y (* 3 (frame-char-width frame))
+                                        (1- body-height) window)
+                  unread-command-events (list 13)))
+        (read-from-minibuffer "Choose: "))
+      (should (equal active-margins margins))
+      (should (posn-string last-row))
+      (pcase-let ((`(,text . ,index) (posn-string last-row)))
+        (let ((start (string-match "Last" text)))
+          (should start)
+          (should (<= start index (+ start 3)))))
+      (should (> body-height (* 3 height))))))
+
 (ert-deftest rounded-ui-popup-preserves-row-heights ()
   "Leave room for the inline bottom edge after newline-ended candidates."
   (skip-unless (rounded-ui-test--svg-display-p))

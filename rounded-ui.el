@@ -245,8 +245,11 @@ LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
                (size (rounded-ui--size frame))
                (pos (frame-position frame))
                (expanded (equal size (rounded-ui--state-expanded state)))
-               (height (if expanded (rounded-ui--state-original-height state)
-                         (cdr size)))
+               ;; Posframe refits the body on input, including our footer in SIZE.
+               (height (cond (expanded (rounded-ui--state-original-height state))
+                             ((and (minibufferp) (rounded-ui--state-footer state))
+                              (window-body-height window t))
+                             (t (cdr size))))
                (key (rounded-ui--state-key state))
                (`(,rows ,remainder) (cl-floor height line-height))
                (target (+ height (* 2 edge-height)))
@@ -264,6 +267,8 @@ LINE-HEIGHT is in pixels.  Save the original height and new size in STATE."
 
     (when (and rounded-ui-grow-child-frames (not (zerop delta))
                (or expanded
+                   ;; Minibuffer candidates occupy overlay rows, not buffer lines.
+                   (and (minibufferp) (rounded-ui--candidates))
                    (and (> rows 0) (zerop remainder)
                         (rounded-ui--popup-full-p window state rows height)))
                (<= (+ (frame-pixel-height frame) delta)
@@ -400,6 +405,10 @@ gaps in existing wrap prefixes."
           (setq start next))))
     (goto-char bottom)))
 
+(defun rounded-ui--footer-sides (window side)
+  "Repeat SIDE to fill any space above WINDOW's fixed footer."
+  (string-join (make-list (window-body-height window) (concat side "\n"))))
+
 (defun rounded-ui--bottom-string (window side bottom footer)
   "Return the text after the last line of WINDOW.
 With a fixed FOOTER, extend SIDE down to it.  Otherwise append BOTTOM."
@@ -407,8 +416,7 @@ With a fixed FOOTER, extend SIDE down to it.  Otherwise append BOTTOM."
     (cond
      (footer
       (concat (unless after-newline "\n")
-              (string-join (make-list (window-body-height window)
-                                      (concat side "\n")))))
+              (rounded-ui--footer-sides window side)))
      ((and after-newline (not (window-minibuffer-p window))) bottom)
      (t (concat (propertize " " 'cursor t) "\n" bottom)))))
 
@@ -437,7 +445,9 @@ CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
 
       (cond
        (candidates
-        (rounded-ui--decorate-list window state candidates side bottom))
+        (rounded-ui--decorate-list
+         window state candidates side
+         (if footer (rounded-ui--footer-sides window side) bottom)))
        ((eobp)
         (rounded-ui--put window state (point) 'after-string
                          (rounded-ui--bottom-string window side bottom footer)))))))
@@ -598,9 +608,10 @@ text properties alone, while minibuffer candidates are tracked separately."
   "Draw WINDOW with GEOMETRY if its display inputs differ from STATE."
   (when (rounded-ui--geometry-popup geometry)
     (rounded-ui--sync-footer
-     window state (and (rounded-ui--fixed-footer-p (window-frame window) state)
+     window state (and (or (minibufferp)
+                           (rounded-ui--fixed-footer-p (window-frame window) state))
                        geometry)))
-  (let* ((candidates (and (window-minibuffer-p window)
+  (let* ((candidates (and (minibufferp)
                           (rounded-ui--candidates)))
          (key (make-rounded-ui--redraw-key
                :viewport (rounded-ui--viewport window)
@@ -619,9 +630,13 @@ text properties alone, while minibuffer candidates are tracked separately."
 Detach decorations from windows that changed buffers or left the
 target list.  Ignore hook arguments."
   (let ((targets (when rounded-ui-mode
-                   (nconc (seq-keep #'rounded-ui--popup-window
-                                    (visible-frame-list))
-                          (ensure-list (active-minibuffer-window))))))
+                   (seq-keep #'rounded-ui--popup-window (visible-frame-list))))
+        (mini (and rounded-ui-mode (active-minibuffer-window))))
+    ;; A popup showing the minibuffer shares its candidate overlays.
+    (when (and mini
+               (not (cl-find (window-buffer mini) targets :key #'window-buffer)))
+      (setq targets (nconc targets (list mini))))
+
     (cl-loop for window being the hash-keys of rounded-ui--windows
              using (hash-values state)
              unless (and (memq window targets)

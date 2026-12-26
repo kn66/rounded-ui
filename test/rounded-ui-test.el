@@ -507,17 +507,22 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
        (rounded-ui-mode -1)
        (delete-frame ,frame))))
 
-(ert-deftest rounded-ui-minibuffer-popup ()
-  "Keep the last overlay candidate fully visible above the popup border."
-  (skip-unless (rounded-ui-test--svg-display-p))
+(defun rounded-ui-test--minibuffer-popup (with-icomplete)
+  "Check the last candidate, optionally WITH-ICOMPLETE still active."
   (rounded-ui-test--with-popup (frame window 30 3)
     (let ((height (frame-char-height frame))
           (margins (window-margins (minibuffer-window)))
           (window-min-height 1)
-          last-row active-margins body-height)
+          (icomplete-vertical-mode with-icomplete)
+          (icomplete-overlay nil)
+          (placeholder (propertize " \n" 'cursor t))
+          last-row active-margins body-height restored)
       (minibuffer-with-setup-hook
           (lambda ()
             (setq-local truncate-lines t mode-line-format nil)
+            (when with-icomplete
+              (setq icomplete-overlay (make-overlay (point-min) (point-max)))
+              (overlay-put icomplete-overlay 'after-string placeholder))
             (overlay-put (make-overlay (point-max) (point-max)) 'before-string
                          (concat (propertize " " 'cursor t) "\nFirst\nLast\n"))
             (set-window-buffer window (current-buffer))
@@ -528,8 +533,16 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
                   body-height (window-body-height window t)
                   last-row (posn-at-x-y (* 3 (frame-char-width frame))
                                         (1- body-height) window)
-                  unread-command-events (list 13)))
+                  unread-command-events (list 13))
+            (when with-icomplete
+              (rounded-ui-mode -1)
+              (setq restored (and (eq (overlay-buffer icomplete-overlay) (current-buffer))
+                                  (null (overlay-get icomplete-overlay 'window))
+                                  (eq (overlay-get icomplete-overlay 'after-string)
+                                      placeholder)))
+              (delete-overlay icomplete-overlay)))
         (read-from-minibuffer "Choose: "))
+      (when with-icomplete (should restored))
       (should (equal active-margins margins))
       (should (posn-string last-row))
       (pcase-let ((`(,text . ,index) (posn-string last-row)))
@@ -537,6 +550,16 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (should start)
           (should (<= start index (+ start 3)))))
       (should (> body-height (* 3 height))))))
+
+(ert-deftest rounded-ui-minibuffer-popup ()
+  "Keep the last overlay candidate fully visible above the popup border."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--minibuffer-popup nil))
+
+(ert-deftest rounded-ui-minibuffer-popup-with-icomplete ()
+  "Keep popup candidates visible when disabling Fido left Icomplete active."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--minibuffer-popup t))
 
 (ert-deftest rounded-ui-minibuffer-popup-refit ()
   "Keep the size used to position a minibuffer popup stable on first input."

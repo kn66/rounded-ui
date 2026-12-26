@@ -365,17 +365,21 @@ Restore the original mode line only while STATE owns its replacement."
              (height (rounded-ui--geometry-edge-height geometry))
              (break (propertize "\n" 'line-height (list height)
                                 'face '(:height 1)))
-             (rows (list (concat top break side) side bottom)))
+             (rows (list (concat (propertize top 'line-prefix "") break side) side bottom)))
         (setf (rounded-ui--state-row-cache state) (cons geometry rows))
         rows))))
 
 (defun rounded-ui--draw-sides (window state side)
   "Add SIDE after the first line in WINDOW and advance to the bottom edge.
 Record overlays in STATE.  Use individual overlays in the minibuffer
-and on prefixed lines to preserve existing line prefixes.  Fill only
-gaps in existing wrap prefixes."
+and on prefixed lines to preserve existing line prefixes.  Keep local
+wrap overrides and prepend SIDE to the buffer's wrap prefix elsewhere."
   (let* ((start (point))
-         (bottom (pos-bol (1+ (window-body-height window))))
+         (footer (rounded-ui--state-footer state))
+         ;; Short lines can fit more rows than the default font suggests.
+         (bottom (if (and footer (rounded-ui--state-content-height state))
+                     (point-max)
+                   (pos-bol (1+ (window-body-height window)))))
          (end (min (1+ bottom) (point-max)))
          (mini (window-minibuffer-p window)))
     (if (or mini line-prefix (get-char-property start 'line-prefix window)
@@ -386,7 +390,10 @@ gaps in existing wrap prefixes."
               (rounded-ui--put window state (point) 'before-string side))))
       (when (< (1+ start) end)
         (rounded-ui--put window state (1+ start) 'line-prefix side end)))
-    (when (and (rounded-ui--state-footer state) (not truncate-lines) (not wrap-prefix))
+    (when (and footer (not truncate-lines))
+      (when wrap-prefix
+        (setq side (concat side (if (stringp wrap-prefix) wrap-prefix
+                                  (propertize " " 'display wrap-prefix)))))
       (while (< start end)
         (let ((next (next-single-char-property-change start 'wrap-prefix nil end))
               (prefix (get-char-property-and-overlay start 'wrap-prefix window)))

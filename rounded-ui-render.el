@@ -137,7 +137,7 @@ INSET moves the top and bottom inward.  FILL defaults to transparent."
 The footer spans the full window width.  MASK makes the inset transparent."
   (pcase-let* (((cl-struct rounded-ui--geometry
                            body-width padding color background outer-background
-                           radius inset window-width edge-height)
+                           radius inset window-width edge-height popup)
                 geometry)
                (y (if (eq part 'top) 0 (* 2 edge-height)))
                (outline-width (if (eq part 'footer) window-width
@@ -148,7 +148,10 @@ The footer spans the full window width.  MASK makes the inset transparent."
       (svg-rectangle svg x y width edge-height :fill outer-background))
     (rounded-ui--svg-outline svg outline-width (* 3 edge-height) corner color
                              :inset inset :fill (if mask "none" background))
-    (svg-image svg :ascent (if mask 'center 100)
+    ;; Leave one pixel below the baseline for the popup row's newline.
+    (svg-image svg :ascent (cond (mask 'center)
+                                 ((and popup (eq part 'top)) 99)
+                                 (t 100))
                :mask (and mask 'heuristic) :scale 1)))
 
 ;;;; Margin glyphs

@@ -168,10 +168,22 @@ The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
 only when that is also empty. In Org buffers, the sides follow the
 indentation from `org-indent-mode` and the block markers from `org-modern`.
 Windows showing the same buffer share their prefixes. They can have
-different fringe widths. The mode skips the sides if a view already uses
-margins, has a different character width, or belongs to a popup or side
-window. When `git-gutter` requests a margin, the sides give way to its
-change markers.
+different fringe widths. The mode skips the sides if a view has a
+different character width or belongs to a popup or side window.
+
+With `git-gutter-mode` or `diff-hl-margin-mode`, a one-column gutter
+fits inside the border. The gutter keeps its column and the border adds
+one more. This works on the left and with `diff-hl-side` set to `right`.
+The mode leaves wider gutters, two-sided margins and other packages'
+margins alone and skips the side borders in those cases.
+
+The experimental `rounded-ui-window-gutter-modes` list names the
+buffer-local modes eligible for this layout. Right-side markers must
+use a one-column margin glyph in an overlay's `before-string` at the
+start of a line. As you scroll, the mode restores the original line
+prefixes outside the ranges needed by all windows showing the buffer.
+Set the list to `nil` before enabling window outlines
+to leave all existing margins alone.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window
@@ -179,8 +191,9 @@ dividers match the frame background. Change the gap while the mode is
 active with `(setq rounded-ui-window-gap 4)`. The next redisplay updates
 the spacing and mode lines together. Set the gap to `nil` to restore
 the border and divider settings. Disabling the mode also restores the
-widths and colors it still controls. It creates no child frames,
-overlays or idle timers.
+widths and colors it still controls. Window outlines use no child frames
+or idle timers. Each window with a shared gutter uses one zero-width
+overlay to keep markers inside the border on the first visible line.
 
 ## Theme gallery
 

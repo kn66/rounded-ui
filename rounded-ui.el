@@ -744,8 +744,11 @@ Call with the buffer of WINDOW current."
                    (make-rounded-ui--state :buffer (current-buffer)
                                            :fringes (window-fringes window)
                                            :margins (window-margins window)))))
-      ;; Keep using the same edges while filtering hides the scrollbar.
-      (if (or side split)
+      ;; Company-box resets window margins, so use split edges even
+      ;; when the list is too short to show a scrollbar.
+      (if (or side split
+              (memq 'company-box--prevent-changes
+                    window-configuration-change-hook))
           (rounded-ui--refresh-split window side state geometry)
         (when-let* (((rounded-ui--apply-layout window state geometry margins))
                     (body-width (window-body-width window t))

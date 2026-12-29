@@ -951,7 +951,6 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
   (rounded-ui--set-hooks
    rounded-ui-window-mode
    '((rounded-ui--org-edges 85 pre-redisplay-functions)
-     (rounded-ui--gutter-edges 86 pre-redisplay-functions)
      (rounded-ui--check-inline-layout 90 pre-redisplay-functions)
      (rounded-ui--inline-sync 90 window-state-change-functions)
      (rounded-ui--theme-changed 90 enable-theme-functions disable-theme-functions)))
@@ -959,10 +958,12 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
       (progn
         (advice-add 'set-window-buffer :around #'rounded-ui--keep-margins)
         (advice-add 'split-window :around #'rounded-ui--inherit-margins)
+        (advice-add 'set-window-margins :after #'rounded-ui--yield-margins)
         (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
         (rounded-ui--inline-sync))
     (advice-remove 'set-window-buffer #'rounded-ui--keep-margins)
     (advice-remove 'split-window #'rounded-ui--inherit-margins)
+    (advice-remove 'set-window-margins #'rounded-ui--yield-margins)
     (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
     (rounded-ui--inline-clear)))
 

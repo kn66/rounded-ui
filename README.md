@@ -175,11 +175,16 @@ Mode lines wider than the window and narrow header lines can still be
 truncated. Set `rounded-ui-header-line-radius` or `rounded-ui-mode-line-radius` to
 `nil` before enabling the mode to leave that line unchanged.
 
-The sides use the same narrow spaces as the minibuffer. Each window
-reserves one column on each side, leaving two fewer columns for text.
-The fringes sit inside these margins so truncation arrows can appear
-alongside the borders. The mode restores the margins and fringe placement
-when disabled.
+The mode draws vertical borders only when both margins are free. It
+reserves one column on each side and places the fringes inside the
+borders so truncation arrows stay visible. Disabling the mode releases
+those columns and restores the original fringe placement.
+
+If a window already uses a margin, the mode leaves it alone and skips
+both vertical borders. The top and bottom decorations remain. This
+keeps change markers visible with `git-gutter-mode` or
+`diff-hl-margin-mode`. Markers in the fringe can coexist with the
+vertical borders.
 
 The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
 only when that is also empty. In Org buffers, the sides follow the
@@ -188,19 +193,6 @@ Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
 different character width or belongs to a popup or side window.
 
-By default, `rounded-ui-window-gutter-modes` is `auto`. A visible
-one-column sign in an overlay's `before-string` at the start of a line
-identifies a gutter. The sign can use the left or right margin, as in
-`git-gutter-mode` and `diff-hl-margin-mode`. The border gets a separate
-column outside the gutter. Wider and two-sided margins stay untouched.
-
-An existing margin without a visible sign keeps its original layout
-until a sign appears. To share a one-column margin even before the
-first sign appears, set `rounded-ui-window-gutter-modes` to a list of
-buffer-local mode variables. Set it to `nil` to leave existing margins
-alone. As you scroll, the mode restores the original line prefixes
-outside the ranges needed by all windows showing the buffer.
-
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window
 dividers match the frame background. Change the gap while the mode is
@@ -208,8 +200,7 @@ active with `(setq rounded-ui-window-gap 4)`. The next redisplay updates
 the spacing and mode lines together. Set the gap to `nil` to restore
 the border and divider settings. Disabling the mode also restores the
 widths and colors it still controls. Window outlines use no child frames
-or idle timers. Each window with a shared gutter uses one zero-width
-overlay to keep markers inside the border on the first visible line.
+or idle timers.
 
 ## Theme gallery
 

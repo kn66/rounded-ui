@@ -1,5 +1,7 @@
 ;;; rounded-ui-test.el --- GUI regression tests -*- lexical-binding: t; -*-
 
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Test tabs, minibuffers and popups in graphical Emacs with SVG support.

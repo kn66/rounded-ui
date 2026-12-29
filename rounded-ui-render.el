@@ -1,5 +1,7 @@
 ;;; rounded-ui-render.el --- SVG borders and display helpers -*- lexical-binding: t; -*-
 
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Build the display strings used in window, minibuffer and popup margins.

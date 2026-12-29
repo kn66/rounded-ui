@@ -1,5 +1,7 @@
 ;;; rounded-ui-window.el --- Ordinary window outlines -*- lexical-binding: t; -*-
 
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Draw SVG edges in vacant window lines and vertical rules in margins.

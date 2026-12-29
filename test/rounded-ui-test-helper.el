@@ -1,5 +1,7 @@
 ;;; rounded-ui-test-helper.el --- Shared GUI test helpers -*- lexical-binding: t; -*-
 
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Code:
 
 (require 'cl-lib)

@@ -1,5 +1,7 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers, child frames and windows -*- lexical-binding: t; -*-
 
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Version: 0.6.2
 ;; Package-Requires: ((emacs "31.1"))
 

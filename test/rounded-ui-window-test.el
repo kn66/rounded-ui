@@ -1,5 +1,7 @@
 ;;; rounded-ui-window-test.el --- Outline tests -*- lexical-binding: t; -*-
 
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; Test inline outlines, window layouts and minibuffer spacing.

@@ -165,11 +165,13 @@ alongside the borders. The mode restores the margins and fringe placement
 when disabled.
 
 The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
-only when that is also empty. With `org-indent-mode`, the mode adds the
-sides to Org's prefixes without changing the indentation. Windows showing
-the same buffer share their prefixes. They can have different fringe
-widths. The mode skips the sides if a view already uses margins, has a
-different character width, or belongs to a popup or side window.
+only when that is also empty. In Org buffers, the sides follow the
+indentation from `org-indent-mode` and the block markers from `org-modern`.
+Windows showing the same buffer share their prefixes. They can have
+different fringe widths. The mode skips the sides if a view already uses
+margins, has a different character width, or belongs to a popup or side
+window. When `git-gutter` requests a margin, the sides give way to its
+change markers.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window

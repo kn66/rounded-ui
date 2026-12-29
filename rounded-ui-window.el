@@ -164,6 +164,15 @@ Pass ARGS through to SPLIT."
                    (equal (window-fringes window) (list left right nil persistent)))
           (apply #'set-window-fringes window fringes))))))
 
+(defun rounded-ui--yield-gutter (width)
+  "Release our columns before git-gutter requests a positive WIDTH.
+Its setter copies the right margin and can reuse our exact left width,
+so after the call neither margin change would be observable."
+  (when-let* (((> width 0))
+              (window (get-buffer-window))
+              (saved (rounded-ui--owned-margins window)))
+    (rounded-ui--release-margins window saved)))
+
 (defun rounded-ui--reserve-margins (window)
   "Use one empty column at each outer edge of WINDOW for vertical rules."
   (or (and (equal (window-margins window) '(1 . 1))
@@ -188,8 +197,12 @@ Save the original string on the margin marks for removal when MARKS is nil."
   (when (stringp value)
     (cond
      ((null marks) (get-text-property 0 'rounded-ui-original value))
-     ;; Org uses empty strings before the first heading and at level one.
-     ((or (string-empty-p value) (eq (get-text-property 0 'face value) 'org-indent))
+     ;; Org uses empty strings at level one.  Org Modern uses the same
+     ;; prefix slots for block bitmaps when indentation is disabled.
+     ((or (string-empty-p value)
+          (eq (get-text-property 0 'face value) 'org-indent)
+          (and (bound-and-true-p org-modern-mode)
+               (eq (car-safe (get-text-property 0 'display value)) 'left-fringe)))
       (concat (propertize marks 'rounded-ui-original value) value)))))
 
 (defun rounded-ui--org-prefix-range (start end marks)
@@ -211,7 +224,9 @@ Return non-nil if any hidden text was skipped."
         (let ((limit (if marks
                          (next-single-char-property-change start 'invisible nil end)
                        end)))
-          (if (and marks (invisible-p start))
+          ;; Hidden markup still carries the prefix of a visible block line.
+          (if (and marks (invisible-p start)
+                   (not (eq (get-char-property start 'invisible) 'org-modern)))
               (setq skipped t)
             (rounded-ui--org-prefix-range start limit marks))
           (setq start limit)))
@@ -219,7 +234,8 @@ Return non-nil if any hidden text was skipped."
 
 (defun rounded-ui--org-edges (window)
   "Decorate newly visible or reindented Org lines in WINDOW."
-  (when-let* ((enabled (bound-and-true-p org-indent-mode))
+  (when-let* ((enabled (or (bound-and-true-p org-indent-mode)
+                           (bound-and-true-p org-modern-mode)))
               (entry (gethash (current-buffer) rounded-ui--inline-prefixes))
               (marks (nth 1 entry))
               ((eq marks line-prefix))

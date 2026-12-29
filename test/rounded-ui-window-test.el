@@ -147,6 +147,47 @@ Restore the window layout before restoring the original mode setting."
           (should (equal-including-properties (get-text-property hidden prop)
                                               (plist-get original prop))))))))
 
+(ert-deftest rounded-ui-org-modern-block-prefixes ()
+  "Keep both borders alongside Org Modern bitmaps and hidden block markup."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (dolist (indent '(nil t))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (org-mode)
+        (insert "* Heading\n** Child\n#+begin_src emacs-lisp\n(message \"test\")\n#+end_src\n")
+        (goto-char (point-min))
+        (forward-line 2)
+        (when indent
+          (org-indent-mode 1)
+          (org-indent-indent-buffer))
+        ;; Model Org Modern's font-lock properties without requiring it.
+        (setq-local org-modern-mode t)
+        (add-to-invisibility-spec 'org-modern)
+        (let ((start (point))
+              (end (pos-bol 3))
+              (bitmap (propertize " " 'display '(left-fringe right-triangle))))
+          (unless indent
+            (add-text-properties start (point-max)
+                                 (list 'line-prefix bitmap 'wrap-prefix bitmap)))
+          (put-text-property start (+ start 8) 'invisible 'org-modern)
+          (put-text-property end (+ end 6) 'invisible 'org-modern)
+          (let ((original (buffer-substring start (point-max))))
+            (rounded-ui-window-mode 1)
+            (rounded-ui-test--wait-for-layout)
+            (dolist (row '(2 3 4))
+              (rounded-ui-test--side-faces (selected-window) row))
+            (should (invisible-p start))
+            (should (invisible-p end))
+            (dolist (prop '(line-prefix wrap-prefix))
+              (let* ((before (get-text-property 0 prop original))
+                     (after (get-text-property start prop)))
+                (should (equal-including-properties
+                         before (substring after (length line-prefix))))))
+            (rounded-ui-window-mode -1)
+            (should (equal-including-properties
+                     original (buffer-substring start (point-max))))))))))
+
 (ert-deftest rounded-ui-truncated-line-arrows ()
   "Keep native truncation indicators at both ends of a long line."
   (skip-unless (rounded-ui-test--outline-display-p 50))
@@ -392,6 +433,29 @@ Restore the window layout before restoring the original mode setting."
             (should (equal (window-margins) margins)))
           (rounded-ui-window-mode -1)
           (should (equal (window-margins) margins))
+          (should (equal (window-fringes) '(6 8 t t))))))))
+
+(ert-deftest rounded-ui-window-git-gutter-margin ()
+  "Keep a one-column Git gutter even when it reuses our left margin."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    ;; git-gutter changes only the left width, copying the current right one.
+    (cl-letf (((symbol-function 'git-gutter:set-window-margin)
+               (lambda (width)
+                 (set-window-margins nil width (cdr (window-margins))))))
+      (dolist (wait '(nil t))
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (set-window-fringes nil 6 8 t t)
+          (rounded-ui-window-mode 1)
+          (should (equal (window-margins) '(1 . 1)))
+          (funcall (symbol-function 'git-gutter:set-window-margin) 1)
+          (when wait
+            (rounded-ui-test--wait-for-layout)
+            (should-not line-prefix)
+            (should (equal (window-margins) '(1 . nil))))
+          (rounded-ui-window-mode -1)
+          (should (equal (window-margins) '(1 . nil)))
           (should (equal (window-fringes) '(6 8 t t))))))))
 
 (ert-deftest rounded-ui-window-persistent-fringes ()

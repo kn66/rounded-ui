@@ -42,7 +42,7 @@
 (require 'rounded-ui-window)
 
 (defcustom rounded-ui-grow-child-frames t
-  "Allow just enough extra height for the edges of a tightly fitted popup."
+  "Allow child frames to grow for border margins and edges."
   :type 'boolean :group 'rounded-ui)
 
 (cl-defstruct rounded-ui--redraw-key
@@ -58,12 +58,13 @@ snapshots of external overlays that supply wrap prefixes.
 Key tracks changes that require new overlays.  Row-cache holds the
 last border strings as (GEOMETRY . ROWS).  Footer holds the original
 mode line parameter, replacement and geometry while pinned.
+Width stores (ORIGINAL . APPLIED) in pixels while the popup is wider.
 Margins and fringes hold the original values.  Applied and outside
 hold the last values installed by this mode.  Prospects-height
 holds (APPLIED . ORIGINAL) when this mode limits Icomplete candidates."
   buffer margins applied fringes outside
   overlays wrap-sources key row-cache
-  original-height content-height expanded
+  width original-height content-height expanded
   faces origin placed
   edits prospects-height footer split)
 
@@ -192,18 +193,22 @@ Preserve properties that the completion package has since replaced."
   (mapc #'delete-overlay (cl-shiftf (rounded-ui--state-overlays state) nil)))
 
 (defun rounded-ui--restore-frame (frame state)
-  "Restore colors, height and position still owned by STATE on FRAME."
+  "Restore colors, size and position still owned by STATE on FRAME."
   (pcase-let (((cl-struct rounded-ui--state
-                          faces expanded original-height placed origin)
+                          faces width expanded original-height placed origin)
                state))
     (pcase-dolist (`(,face ,attribute ,original ,applied) faces)
       (when (equal (face-attribute face attribute frame) applied)
         (set-face-attribute face frame attribute original)))
 
     (when (frame-parent frame)
-      (when (equal (rounded-ui--size frame) expanded)
-        (let ((window-min-height 1))
-          (set-frame-height frame original-height nil t)))
+      (let* ((size (rounded-ui--size frame))
+             (restore-width (equal (car size) (cdr width)))
+             (restore-height (equal size expanded))
+             (window-min-height 1))
+        (when (or restore-width restore-height)
+          (set-frame-size frame (if restore-width (car width) (car size))
+                          (if restore-height original-height (cdr size)) t)))
       (when (equal (frame-position frame) placed)
         (set-frame-position frame (car origin) (cdr origin))))))
 
@@ -260,7 +265,42 @@ STATE for removal on the next redraw.  Return the overlay."
 
 ;;; Popup sizing and positioning
 
-;;;; Height
+;;;; Size
+
+(defun rounded-ui--fit-width (frame state)
+  "Keep the body width of FRAME when STATE adds margin columns."
+  (let* ((current (frame-text-width frame))
+         (saved (rounded-ui--state-width state))
+         (original (if (equal current (cdr saved)) (car saved) current))
+         (margins (rounded-ui--state-margins state))
+         (extra (* (frame-char-width frame)
+                   (+ (if (car margins) 0 1) (if (cdr margins) 0 1))))
+         (parent (frame-parent frame))
+         (pos (frame-position frame))
+         (x (car pos))
+         (y (cdr pos))
+         (right (+ x (frame-pixel-width frame) (- original current) extra))
+         (target
+          (if (and rounded-ui-grow-child-frames (> extra 0)
+                   (<= right (frame-pixel-width parent))
+                   (cl-loop for peer in (visible-frame-list)
+                            when (and (not (eq peer frame))
+                                      (eq parent (frame-parent peer)))
+                            never (let ((start (frame-position peer)))
+                                    (and (< x (car start) right)
+                                         (< (cdr start) (+ y (frame-pixel-height frame)))
+                                         (< y (+ (cdr start) (frame-pixel-height peer)))))))
+              (+ original extra)
+            original)))
+    (unless (= current target)
+      (let ((window-min-height 1)
+            (expanded (equal (rounded-ui--size frame)
+                             (rounded-ui--state-expanded state))))
+        (set-frame-size frame target (frame-text-height frame) t)
+        (when expanded
+          (setf (rounded-ui--state-expanded state) (rounded-ui--size frame)))))
+    (setf (rounded-ui--state-width state)
+          (and (/= original target) (cons original target)))))
 
 (defun rounded-ui--size (frame)
   "Return the text area size of FRAME as (WIDTH . HEIGHT) in pixels."
@@ -619,6 +659,8 @@ Return non-nil if the requested margins fit."
     (set-window-margins window (car margins) (cdr margins))
     (when (equal margins (window-margins window))
       (when popup
+        (unless (minibufferp)
+          (rounded-ui--fit-width frame state))
         (rounded-ui--fit window state edge-height))
       (setf (rounded-ui--state-applied state) margins))))
 
@@ -737,18 +779,22 @@ Call with the buffer of WINDOW current."
          (geometry (rounded-ui--measure window))
          (columns (ceiling (rounded-ui--geometry-padding geometry)
                            (frame-char-size window t)))
-         (margins (cons columns columns)))
-    (when (and existing (not (eq side (and split (rounded-ui--split-side split)))))
+         (margins (cons columns columns))
+         ;; Some popups clear both margins after we install them.
+         (reset (and existing (not side) (not split)
+                     (rounded-ui--geometry-popup geometry) (not (minibufferp))
+                     (equal (rounded-ui--state-applied existing) margins)
+                     (equal (window-margins window) '(nil . nil))
+                     (not (or header-line-format mode-line-format))
+                     (equal (take 2 (window-fringes window)) '(0 0)))))
+    (when (and existing
+               (or reset (not (eq side (and split (rounded-ui--split-side split))))))
       (rounded-ui--detach window existing))
     (let ((state (with-memoization (gethash window rounded-ui--windows)
                    (make-rounded-ui--state :buffer (current-buffer)
                                            :fringes (window-fringes window)
                                            :margins (window-margins window)))))
-      ;; Company-box resets window margins, so use split edges even
-      ;; when the list is too short to show a scrollbar.
-      (if (or side split
-              (memq 'company-box--prevent-changes
-                    window-configuration-change-hook))
+      (if (or side split reset)
           (rounded-ui--refresh-split window side state geometry)
         (when-let* (((rounded-ui--apply-layout window state geometry margins))
                     (body-width (window-body-width window t))

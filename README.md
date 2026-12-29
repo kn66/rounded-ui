@@ -81,15 +81,16 @@ its standalone spacing.
 
 ![Corfu completion popup in a split window with rounded tabs](screenshots/reddit-corfu.png)
 
-The package that opens a popup controls its width and horizontal position.
-`rounded-ui-mode` uses the existing child frame and adds no gap between
-adjacent popups. You can remove the old `rounded-ui-gap` setting.
+`rounded-ui-mode` keeps the popup's horizontal position and uses the
+existing child frame. You can remove the old `rounded-ui-gap` setting.
 
 ![Corfu candidates and documentation in adjacent child frames](compact.png)
 
-Single-window popups use the existing margins. On a side without a margin, the
-mode reserves one character column inside the frame. In narrow popups,
-long candidates may be truncated and documentation may wrap differently.
+Single-window popups reuse existing margins. For each missing margin,
+the mode adds one column and widens the frame to keep the original text
+width. If the extra width would cross the parent's right edge or overlap
+another popup, the margins stay inside the original frame. Text can
+then wrap or truncate.
 Fringe widths stay intact so Corfu can display its scrollbar.
 The vertical borders use the background of a one-pixel-wide character
 in each margin. They follow the height of each row without adding space
@@ -102,9 +103,8 @@ need more space.
 Popups above the input grow upward. Stacked popups shift to make room for
 the added border height.
 
-If another package controls popup height and position, set
-`rounded-ui-grow-child-frames` to `nil`. The last line or bottom edge may
-then be clipped.
+Set `rounded-ui-grow-child-frames` to `nil` to keep the original frame
+size. Text may wrap and the last line or bottom edge may be clipped.
 
 ### Narrow side windows (experimental)
 
@@ -119,7 +119,9 @@ fringes. A two-column scrollbar borrows one pixel from the main window
 to keep both text columns. The separator matches the popup background,
 and the inactive mode line has no box so the bottom edge stays continuous.
 These face changes are local to the popup frame. The outline stays in
-place when filtering hides the scrollbar.
+place when filtering hides the scrollbar. A single-window popup that
+clears both border margins can also use these edges if its fringes and
+header and mode lines are free.
 
 ### Scrolling
 
@@ -242,7 +244,7 @@ enabling `rounded-ui-window-mode`. Dimensions are in pixels.
 | `rounded-ui-padding` | `nil` | Horizontal padding inside the border |
 | `rounded-ui-inset` | `nil` | Space outside the minibuffer border |
 | `rounded-ui-child-radius` | `6` | Popup corner radius |
-| `rounded-ui-grow-child-frames` | `t` | Allow popups to grow vertically |
+| `rounded-ui-grow-child-frames` | `t` | Allow popups to grow for margins and edges |
 
 Set the first three options to `nil` for [automatic spacing](#spacing).
 The popup radius stays below one character width.

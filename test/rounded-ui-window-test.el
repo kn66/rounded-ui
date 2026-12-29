@@ -371,6 +371,29 @@ Restore the window layout before restoring the original mode setting."
             (rounded-ui-window-mode -1)
             (should (equal (window-margins) margins))))))))
 
+(ert-deftest rounded-ui-window-same-buffer-margin-reset ()
+  "Yield reserved columns when a package reapplies buffer-local margins."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (dolist (margins '((1 . nil) (nil . 1) (1 . 1)))
+      (dolist (wait '(nil t))
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (set-window-fringes nil 6 8 t t)
+          (rounded-ui-window-mode 1)
+          (should (equal (window-margins) '(1 . 1)))
+          ;; Like diff-hl-margin-mode, reset the same window and buffer.
+          (setq-local left-margin-width (or (car margins) 0)
+                      right-margin-width (or (cdr margins) 0))
+          (set-window-buffer nil (current-buffer))
+          (when wait
+            (rounded-ui-test--wait-for-layout)
+            (should-not line-prefix)
+            (should (equal (window-margins) margins)))
+          (rounded-ui-window-mode -1)
+          (should (equal (window-margins) margins))
+          (should (equal (window-fringes) '(6 8 t t))))))))
+
 (ert-deftest rounded-ui-window-persistent-fringes ()
   "Restore persistent fringe placement across ordinary buffer changes."
   (skip-unless (rounded-ui-test--outline-display-p 50))
@@ -513,6 +536,36 @@ Restore the window layout before restoring the original mode setting."
         (set-frame-parameter frame 'right-divider-width right)
         (set-frame-parameter frame 'bottom-divider-width bottom)
         (set-face-attribute face frame :foreground color)))))
+
+(ert-deftest rounded-ui-gap-theme-preserves-external-widths ()
+  "Keep external padding through theme changes and restore our own widths."
+  (skip-unless (rounded-ui-test--outline-display-p 65 18))
+  (rounded-ui-test--with-single-window
+    (let ((rounded-ui-window-gap 6)
+          (border (frame-parameter nil 'internal-border-width))
+          (right (frame-parameter nil 'right-divider-width))
+          (bottom (frame-parameter nil 'bottom-divider-width)))
+      (unwind-protect
+          (progn
+            (rounded-ui-window-mode 1)
+            ;; Simulate spacious-padding taking over two of the three widths.
+            (set-frame-parameter nil 'internal-border-width 15)
+            (set-frame-parameter nil 'right-divider-width 30)
+            (rounded-ui--theme-changed 'test)
+            (should (= 15 (frame-parameter nil 'internal-border-width)))
+            (should (= 30 (frame-parameter nil 'right-divider-width)))
+            (should (= 6 (frame-parameter nil 'bottom-divider-width)))
+            ;; The other mode resets to the widths it saw on startup.
+            (set-frame-parameter nil 'internal-border-width 6)
+            (set-frame-parameter nil 'right-divider-width 6)
+            (rounded-ui-window-mode -1)
+            (should (equal border (frame-parameter nil 'internal-border-width)))
+            (should (equal right (frame-parameter nil 'right-divider-width)))
+            (should (equal bottom (frame-parameter nil 'bottom-divider-width))))
+        (rounded-ui-window-mode -1)
+        (set-frame-parameter nil 'internal-border-width border)
+        (set-frame-parameter nil 'right-divider-width right)
+        (set-frame-parameter nil 'bottom-divider-width bottom)))))
 
 (ert-deftest rounded-ui-gap-follows-theme-with-same-background ()
   "Keep dividers flush with a white background when loading Modus Operandi."

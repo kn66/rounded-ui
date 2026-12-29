@@ -119,13 +119,16 @@ If unspecified, mix 25% of the default foreground into the background."
 
 (defun rounded-ui--keep-margins (set-buffer window buffer &optional keep-margins)
   "Call SET-BUFFER on WINDOW and BUFFER with KEEP-MARGINS.
-Transfer reserved columns when the margins are preserved."
+Transfer reserved columns only when the margins are preserved."
   (let* ((target (or window (selected-window)))
-         (saved (and keep-margins (rounded-ui--owned-margins target))))
+         (saved (rounded-ui--owned-margins target)))
     (prog1 (funcall set-buffer window buffer keep-margins)
       (when (and saved (window-live-p target)
                  (eq saved (gethash target rounded-ui--side-margins)))
-        (setf (rounded-ui--margin-state-buffer saved) (window-buffer target))))))
+        ;; Even the same buffer can reinstall its own one-column margins.
+        ;; Keep the record until persistent fringe placement is restored.
+        (setf (rounded-ui--margin-state-buffer saved)
+              (and keep-margins (window-buffer target)))))))
 
 (defun rounded-ui--inherit-margins (split &optional window &rest args)
   "Track margins copied by SPLIT from WINDOW into a new window.
@@ -487,6 +490,12 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
 (defvar rounded-ui--gaps (make-hash-table :test 'eq :weakness 'key)
   "Frame to (GAP BACKGROUND SAVED-WIDTHS SAVED-COLORS).")
 
+(defun rounded-ui--restore-gap-colors (frame bg colors)
+  "Restore saved COLORS on FRAME where the face still matches BG."
+  (pcase-dolist (`(,face ,attribute ,original) colors)
+    (when (equal (face-attribute face attribute frame) bg)
+      (set-face-attribute face frame attribute original))))
+
 (defun rounded-ui--restore-gap (frame state)
   "Restore the border and dividers on FRAME that still match STATE."
   (remhash frame rounded-ui--gaps)
@@ -495,31 +504,36 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
       (pcase-dolist (`(,param . ,original) widths)
         (when (equal (frame-parameter frame param) gap)
           (set-frame-parameter frame param original)))
-      (pcase-dolist (`(,face ,attribute ,original) colors)
-        (when (equal (face-attribute face attribute frame) bg)
-          (set-face-attribute face frame attribute original))))))
+      (rounded-ui--restore-gap-colors frame bg colors))))
 
-(defun rounded-ui--sync-gap (frame bg)
-  "Match the internal border and dividers of FRAME to BG."
-  (let ((old (gethash frame rounded-ui--gaps))
-        (gap (and bg rounded-ui-window-gap)))
-    (unless (and (equal gap (car old)) (equal bg (cadr old)))
-      (when old (rounded-ui--restore-gap frame old))
-      (when gap
-        (let (widths colors)
-          (dolist (param '(internal-border-width right-divider-width bottom-divider-width))
-            (push (cons param (frame-parameter frame param)) widths))
-          (pcase-dolist (`(,face ,attribute)
-                         '((internal-border :background)
-                           (window-divider :foreground)
-                           (window-divider-first-pixel :foreground)
-                           (window-divider-last-pixel :foreground)))
-            (push (list face attribute (face-attribute face attribute frame)) colors))
-          (puthash frame (list gap bg widths colors) rounded-ui--gaps)
-          (dolist (entry widths)
-            (set-frame-parameter frame (car entry) gap))
-          (pcase-dolist (`(,face ,attribute ,_) colors)
-            (set-face-attribute face frame attribute bg)))))))
+(defun rounded-ui--sync-gap (frame bg &optional refresh-colors)
+  "Match the internal border and dividers of FRAME to BG.
+With REFRESH-COLORS, reapply faces even if BG has not changed."
+  (pcase-let* ((old (gethash frame rounded-ui--gaps))
+               (`(,previous ,background ,widths ,colors) old)
+               (gap (and bg rounded-ui-window-gap)))
+    (cond
+     ((null gap)
+      (when old (rounded-ui--restore-gap frame old)))
+     ((or refresh-colors (not (equal bg background)) (not (equal gap previous)))
+      ;; Theme changes must not reclaim widths or replace their original values.
+      (unless old
+        (dolist (param '(internal-border-width right-divider-width bottom-divider-width))
+          (push (cons param (frame-parameter frame param)) widths)))
+      (unless (equal gap previous)
+        (dolist (entry widths)
+          (when (or (null old) (equal (frame-parameter frame (car entry)) previous))
+            (set-frame-parameter frame (car entry) gap))))
+      (rounded-ui--restore-gap-colors frame background colors)
+      (setq colors nil)
+      (pcase-dolist (`(,face ,attribute)
+                     '((internal-border :background)
+                       (window-divider :foreground)
+                       (window-divider-first-pixel :foreground)
+                       (window-divider-last-pixel :foreground)))
+        (push (list face attribute (face-attribute face attribute frame)) colors)
+        (set-face-attribute face frame attribute bg))
+      (puthash frame (list gap bg widths colors) rounded-ui--gaps)))))
 
 (defun rounded-ui--gap-changed (_symbol _value operation _where)
   "Refresh divider and mode line geometry after a gap setting OPERATION."
@@ -527,13 +541,14 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
   (when (eq operation 'set)
     (set-frame-window-state-change (selected-frame) t)))
 
-(defun rounded-ui--inline-sync (&rest _)
-  "Refresh inline edges and collect buffer-local sides across frames."
+(defun rounded-ui--inline-sync (&optional event)
+  "Refresh inline edges and collect buffer-local sides across frames.
+EVENT is a frame from the window state hook or the symbol `theme'."
   (let (layouts candidates)
     (dolist (frame (frame-list))
       (let ((bg (and (rounded-ui--outline-parent-p frame)
                      (rounded-ui--svg-color (face-background 'default frame) frame))))
-        (rounded-ui--sync-gap frame bg)
+        (rounded-ui--sync-gap frame bg (eq event 'theme))
         (when bg (rounded-ui--sync-side-color frame))
         (dolist (window (window-list frame 'no-minibuf))
           (let ((active (and bg (eq window (frame-selected-window frame)))))
@@ -566,8 +581,7 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
 
 (defun rounded-ui--theme-changed (_theme)
   "Reapply gap colors even when a theme leaves the background unchanged."
-  (maphash #'rounded-ui--restore-gap rounded-ui--gaps)
-  (rounded-ui--inline-sync))
+  (rounded-ui--inline-sync 'theme))
 
 (defun rounded-ui--inline-clear ()
   "Release only settings still owned by the inline renderer."

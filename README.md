@@ -2,8 +2,8 @@
 
 Add rounded SVG borders to Emacs. Choose either global mode or use both.
 
-- `rounded-ui-mode` frames the active minibuffer and single-window popups
-  such as Corfu. It also rounds all tabs when the tab bar is visible.
+- `rounded-ui-mode` frames the active minibuffer and popups such as
+  Corfu and company-box. It also rounds all tabs when the tab bar is visible.
 - `rounded-ui-window-mode` decorates ordinary windows with rounded edges.
 
 ![Rounded tabs, split windows and the active minibuffer](screenshots/reddit-minibuffer.png)
@@ -87,7 +87,7 @@ adjacent popups. You can remove the old `rounded-ui-gap` setting.
 
 ![Corfu candidates and documentation in adjacent child frames](compact.png)
 
-The border uses the existing margins. On a side without a margin, the
+Single-window popups use the existing margins. On a side without a margin, the
 mode reserves one character column inside the frame. In narrow popups,
 long candidates may be truncated and documentation may wrap differently.
 Fringe widths stay intact so Corfu can display its scrollbar.
@@ -105,6 +105,21 @@ the added border height.
 If another package controls popup height and position, set
 `rounded-ui-grow-child-frames` to `nil`. The last line or bottom edge may
 then be clipped.
+
+### Narrow side windows (experimental)
+
+A popup with one full-height side window two to three columns wide on
+the left or right can share a single outline. This includes the custom
+company-box scrollbar. Both windows need free header and mode lines,
+with no native vertical scrollbars or pixel divider. Other splits are
+left alone.
+
+The two windows share the top and bottom edges and use one-pixel outer
+fringes. A two-column scrollbar borrows one pixel from the main window
+to keep both text columns. The separator matches the popup background,
+and the inactive mode line has no box so the bottom edge stays continuous.
+These face changes are local to the popup frame. The outline stays in
+place when filtering hides the scrollbar.
 
 ### Scrolling
 

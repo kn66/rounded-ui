@@ -58,13 +58,29 @@
 (defvar rounded-ui--windows (make-hash-table :test #'eq)
   "Map each decorated window to its `rounded-ui--state' record.")
 
+(defun rounded-ui--popup-side (main)
+  "Return the sole narrow left or right side window adjacent to MAIN."
+  (when-let* ((parent (window-parent main))
+              ((eq parent (frame-root-window (window-frame main))))
+              (side (or (window-next-sibling main) (window-prev-sibling main)))
+              ((window-live-p side))
+              ((= (window-child-count parent) 2))
+              ((memq (window-parameter side 'window-side) '(left right)))
+              ((= (window-pixel-height main) (window-pixel-height side)))
+              ((zerop (window-right-divider-width (window-child parent))))
+              (column (frame-char-width (window-frame main)))
+              ((<= (* 2 column) (window-pixel-width side) (* 3 column)))
+              ((> (window-pixel-width main) (* 3 column))))
+    side))
+
 (defun rounded-ui--popup-window (frame)
-  "Return the live root window of FRAME if it is a visible popup.
-Exclude minibuffers and frames with split windows."
+  "Return the main window of a visible popup with a supported layout."
   (when (and (frame-parent frame)
              (eq t (frame-visible-p frame)))
-    (let ((window (frame-root-window frame)))
-      (and (window-live-p window) (not (window-minibuffer-p window)) window))))
+    (let ((window (window-main-window frame)))
+      (and (window-live-p window) (not (window-minibuffer-p window))
+           (or (not (window-parent window)) (rounded-ui--popup-side window))
+           window))))
 
 (defun rounded-ui--svg-supported-p (&optional frame)
   "Return non-nil if FRAME can display SVG images.
@@ -161,8 +177,8 @@ The footer spans the full window width.  MASK makes the inset transparent."
                            body-width padding color background outer-background
                            radius inset window-width edge-height popup)
                 geometry)
-               (y (if (eq part 'top) 0 (* 2 edge-height)))
-               (outline-width (if (eq part 'footer) window-width
+               (y (if (memq part '(top header)) 0 (* 2 edge-height)))
+               (outline-width (if (memq part '(header footer)) window-width
                                 (+ body-width (* 2 padding))))
                (corner (min radius (- edge-height inset 1)))
                (svg (rounded-ui--svg-view x y width edge-height)))

@@ -29,7 +29,7 @@
 ;;; Commentary:
 
 ;; Draw rounded borders in graphical Emacs using SVG.
-;; Enable `rounded-ui-mode' to decorate the active minibuffer, single-window
+;; Enable `rounded-ui-mode' to decorate the active minibuffer, supported
 ;; child frames and visible tabs.  Enable `rounded-ui-window-mode' to draw
 ;; outlines around ordinary windows.  The two modes work independently.
 
@@ -64,8 +64,14 @@ holds (APPLIED . ORIGINAL) when this mode limits Icomplete candidates."
   buffer margins applied fringes outside
   overlays wrap-sources key row-cache
   original-height content-height expanded
-  faces matte origin placed
-  edits prospects-height footer)
+  faces origin placed
+  edits prospects-height footer split)
+
+(cl-defstruct rounded-ui--split
+  "Settings owned by a popup with a narrow SIDE window.
+WIDTH records a one-pixel enlargement.  LINES holds each window's
+original fringes, installed fringes and edge formats."
+  side width lines geometry)
 
 (defvar rounded-ui-mode)
 
@@ -188,12 +194,11 @@ Preserve properties that the completion package has since replaced."
 (defun rounded-ui--restore-frame (frame state)
   "Restore colors, height and position still owned by STATE on FRAME."
   (pcase-let (((cl-struct rounded-ui--state
-                          matte faces expanded original-height placed origin)
+                          faces expanded original-height placed origin)
                state))
-    (pcase-dolist (`(,face . ,original) faces)
-      (let ((applied (if (eq face 'fringe) (car matte) (cdr matte))))
-        (when (equal (face-background face frame) applied)
-          (set-face-background face original frame))))
+    (pcase-dolist (`(,face ,attribute ,original ,applied) faces)
+      (when (equal (face-attribute face attribute frame) applied)
+        (set-face-attribute face frame attribute original)))
 
     (when (frame-parent frame)
       (when (equal (rounded-ui--size frame) expanded)
@@ -216,6 +221,8 @@ Use STATE to preserve later changes on either side independently."
 Restore buffer settings and undo window and frame changes that still
 match the values applied by Rounded UI."
   (rounded-ui--clear state)
+  (when-let* ((split (rounded-ui--state-split state)))
+    (rounded-ui--release-split split))
 
   (pcase-let (((cl-struct rounded-ui--state
                           buffer prospects-height margins applied footer
@@ -286,20 +293,23 @@ Save the original height and new size in STATE."
          (parent (frame-parent frame))
          (size (rounded-ui--size frame))
          (pos (frame-position frame))
-         (expanded (equal size (rounded-ui--state-expanded state)))
+         ;; A scrollbar owner can resize horizontally while scrolling.
+         ;; Its two fixed edges already occupy the extra height.
+         (expanded (if (rounded-ui--state-split state)
+                       (equal (cdr size) (cdr (rounded-ui--state-expanded state)))
+                     (equal size (rounded-ui--state-expanded state))))
          (height (if expanded (rounded-ui--state-original-height state)
                    (cdr size))))
     (unless (equal pos (rounded-ui--state-placed state))
       (setf (rounded-ui--state-origin state) pos))
-    (unless expanded
-      (setf (rounded-ui--state-expanded state) nil))
+    (setf (rounded-ui--state-expanded state) (and expanded size))
 
     (when-let* (rounded-ui-grow-child-frames
                 (content-height
                  (setf (rounded-ui--state-content-height state)
-                       (if (minibufferp)
-                           (and (rounded-ui--candidates) height)
-                         (rounded-ui--popup-content-height window state height))))
+                       (cond ((rounded-ui--state-split state) height)
+                             ((minibufferp) (and (rounded-ui--candidates) height))
+                             (t (rounded-ui--popup-content-height window state height)))))
                 (target (max height (+ content-height (* 2 edge-height))))
                 (delta (- target (cdr size)))
                 ((not (zerop delta)))
@@ -310,7 +320,8 @@ Save the original height and new size in STATE."
         (set-frame-height frame target nil t))
       ;; The first redisplay can still use a full-height mode line for
       ;; the new footer and scroll to point at the end of a short doc.
-      (when (and (> delta 0) (not (minibufferp)) (not truncate-lines)
+      (when (and (not (rounded-ui--state-split state))
+                 (> delta 0) (not (minibufferp)) (not truncate-lines)
                  (= (window-start window) (point-min))
                  (= (window-point window) (point-max)))
         (set-window-start window (point-min)))
@@ -369,6 +380,16 @@ position in the same parent frame.  Keep the popup within the parent."
 
 ;;;; Popup footer
 
+(defun rounded-ui--edge-format (geometry part start width)
+  "Slice WIDTH pixels from START across the common PART of GEOMETRY.
+Use two images to avoid clipping at the mode line's face box."
+  (let ((split (- width (rounded-ui--geometry-padding geometry)))
+        (face '(:height 1 :box nil :underline nil :overline nil)))
+    (list (propertize " " 'face face 'display
+                      (rounded-ui--tile geometry part start split))
+          (propertize " " 'face face 'display
+                      (rounded-ui--tile geometry part (+ start split) (- width split))))))
+
 (defun rounded-ui--sync-footer (window state geometry)
   "Pin the bottom of GEOMETRY to WINDOW, or release it if GEOMETRY is nil.
 Restore the original mode line only while STATE owns its replacement."
@@ -386,16 +407,7 @@ Restore the original mode line only while STATE owns its replacement."
       (setf (rounded-ui--state-footer state) nil))
      ((or (not owned) (not (equal geometry previous)))
       (let* ((width (rounded-ui--geometry-window-width geometry))
-             ;; Emacs crops wide images to reserve space for the mode
-             ;; line's box, even when the image face has no box.
-             (padding (rounded-ui--geometry-padding geometry))
-             (split (- width padding))
-             (face '(:height 1 :box nil :underline nil :overline nil))
-             (replacement
-              (list (propertize " " 'face face 'display
-                                (rounded-ui--tile geometry 'footer 0 split))
-                    (propertize " " 'face face 'display
-                                (rounded-ui--tile geometry 'footer split padding)))))
+             (replacement (rounded-ui--edge-format geometry 'footer 0 width)))
         (set-window-parameter window 'mode-line-format replacement)
         (setf (rounded-ui--state-footer state)
               (list override replacement geometry)))))))
@@ -515,17 +527,25 @@ CANDIDATES is the pair returned by `rounded-ui--candidates', or nil."
 (defconst rounded-ui--min-body-width 17
   "Minimum text width in pixels required to draw the border.")
 
+(defun rounded-ui--popup-face (frame state face attribute value)
+  "Set one ATTRIBUTE per FACE on FRAME, recording ownership in STATE.
+Return non-nil when VALUE changed."
+  (let ((current (face-attribute face attribute frame)))
+    (unless (equal current value)
+      (let* ((saved (assq face (rounded-ui--state-faces state)))
+             (original (if (and saved (equal current (nth 3 saved)))
+                           (nth 2 saved) current)))
+        (setf (alist-get face (rounded-ui--state-faces state))
+              (list attribute original value)))
+      (set-face-attribute face frame attribute value)
+      t)))
+
 (defun rounded-ui--blend (frame state fringe-color border-color)
-  "Apply FRINGE-COLOR and BORDER-COLOR to FRAME.
-Save the original face backgrounds in STATE for restoration on detach."
+  "Apply FRINGE-COLOR and BORDER-COLOR to FRAME, saving originals in STATE."
   ;; Posframe can reset the border face on every keystroke.
-  (dolist (face '(fringe child-frame-border internal-border))
-    (let ((color (if (eq face 'fringe) fringe-color border-color)))
-      (unless (equal (face-background face frame) color)
-        (with-memoization (alist-get face (rounded-ui--state-faces state))
-          (face-attribute face :background frame))
-        (set-face-background face color frame))))
-  (setf (rounded-ui--state-matte state) (cons fringe-color border-color)))
+  (rounded-ui--popup-face frame state 'fringe :background fringe-color)
+  (dolist (face '(child-frame-border internal-border))
+    (rounded-ui--popup-face frame state face :background border-color)))
 
 (defun rounded-ui--measure (window)
   "Compute border dimensions and colors for WINDOW before layout.
@@ -602,6 +622,85 @@ Return non-nil if the requested margins fit."
         (rounded-ui--fit window state edge-height))
       (setf (rounded-ui--state-applied state) margins))))
 
+;;;; Two-window popups
+
+(defun rounded-ui--release-split (split)
+  "Release only the edges and width adjustment still owned by SPLIT."
+  (pcase-dolist (`(,window ,original ,installed ,header ,footer)
+                 (rounded-ui--split-lines split))
+    (when (window-live-p window)
+      (when (eq header (window-parameter window 'header-line-format))
+        (set-window-parameter window 'header-line-format nil))
+      (when (eq footer (window-parameter window 'mode-line-format))
+        (set-window-parameter window 'mode-line-format nil))
+      (when (equal installed (window-fringes window))
+        (apply #'set-window-fringes window original))))
+  (let ((side (rounded-ui--split-side split))
+        (window-resize-pixelwise t))
+    (when (and (window-live-p side)
+               (equal (window-pixel-width side) (rounded-ui--split-width split))
+               (window-resizable-p side -1 t t t))
+      (window-resize side -1 t t t))))
+
+(defun rounded-ui--split-free-p (window split)
+  "Return non-nil if WINDOW has room for SPLIT and no competing lines."
+  (let ((entry (assq window (rounded-ui--split-lines split))))
+    (and (not (memq (nth 2 (window-scroll-bars window)) '(left right)))
+         (not (buffer-local-value 'mode-line-format (window-buffer window)))
+         (not (buffer-local-value 'header-line-format (window-buffer window)))
+         (eq (window-parameter window 'header-line-format) (nth 3 entry))
+         (eq (window-parameter window 'mode-line-format) (nth 4 entry)))))
+
+(defun rounded-ui--refresh-split (main side state geometry)
+  "Frame MAIN and SIDE together, sharing STATE and GEOMETRY.
+Use one-pixel outer fringes so variable-height scrollbar glyphs and
+candidate buffers need no text properties or overlays."
+  (let* ((frame (window-frame main))
+         (window-resize-pixelwise t)
+         (split (with-memoization (rounded-ui--state-split state)
+                  (make-rounded-ui--split :side side)))
+         (left (if side (window-child (frame-root-window frame)) main))
+         (right (if side (window-next-sibling left) main)))
+    (if (not (and (rounded-ui--split-free-p main split)
+                  (or (not side) (rounded-ui--split-free-p side split))))
+        (rounded-ui--detach main state)
+      (rounded-ui--blend frame state (rounded-ui--geometry-color geometry)
+                         (rounded-ui--geometry-outer-background geometry))
+      ;; The inactive mode line box clips the last pixel of the side tile.
+      (rounded-ui--popup-face frame state 'mode-line-inactive :box nil)
+      (when (and side (rounded-ui--popup-face
+                       frame state 'vertical-border :foreground
+                       (rounded-ui--geometry-background geometry)))
+        ;; Redisplay can still use the previous theme's realized border.
+        (run-at-time 0 nil (lambda ()
+                             (when (and (window-live-p main)
+                                        (eq state (gethash main rounded-ui--windows)))
+                               (redraw-frame frame)))))
+      (rounded-ui--fit main state (rounded-ui--geometry-edge-height geometry))
+      ;; Emacs requires two whole columns of text beside the fringe.
+      (when (and side (= (window-pixel-width side) (* 2 (frame-char-width frame)))
+                 (window-resizable-p side 1 t t t))
+        (window-resize side 1 t t t)
+        (setf (rounded-ui--split-width split) (window-pixel-width side)))
+      ;; Cache the seam and total width.  Scrolling changes neither.
+      (setf (rounded-ui--geometry-window-width geometry) (frame-inner-width frame)
+            (rounded-ui--geometry-body-width geometry) (window-pixel-width left))
+      (dolist (w (if side (list left right) (list main)))
+        (let* ((entry (assq w (rounded-ui--split-lines split)))
+               (original (if entry (nth 1 entry) (window-fringes w)))
+               (start (if (eq w left) 0 (window-pixel-width left)))
+               (width (window-pixel-width w)))
+          (unless (and entry (equal (window-fringes w) (nth 2 entry)))
+            (set-window-fringes w (if (eq w left) 1 0) (if (eq w right) 1 0)))
+          (unless (equal geometry (rounded-ui--split-geometry split))
+            (let ((header (rounded-ui--edge-format geometry 'header start width))
+                  (footer (rounded-ui--edge-format geometry 'footer start width)))
+              (set-window-parameter w 'header-line-format header)
+              (set-window-parameter w 'mode-line-format footer)
+              (setf (alist-get w (rounded-ui--split-lines split))
+                    (list original (window-fringes w) header footer))))))
+      (setf (rounded-ui--split-geometry split) geometry))))
+
 ;;;; Redraw decisions
 
 (defun rounded-ui--overlays-live-p (state)
@@ -632,21 +731,29 @@ A non-wrapping popup expanded by STATE can use an inline edge instead."
 (defun rounded-ui--refresh (window)
   "Update the margins, fringes and rounded border of WINDOW.
 Call with the buffer of WINDOW current."
-  (let* ((geometry (rounded-ui--measure window))
+  (let* ((side (rounded-ui--popup-side window))
+         (existing (gethash window rounded-ui--windows))
+         (split (and existing (rounded-ui--state-split existing)))
+         (geometry (rounded-ui--measure window))
          (columns (ceiling (rounded-ui--geometry-padding geometry)
                            (frame-char-size window t)))
-         (margins (cons columns columns))
-         (state (with-memoization (gethash window rounded-ui--windows)
-                  (make-rounded-ui--state :buffer (current-buffer)
-                                          :fringes (window-fringes window)
-                                          :margins (window-margins window)))))
-    (when-let* (((rounded-ui--apply-layout window state geometry margins))
-                (body-width (window-body-width window t))
-                ((>= body-width rounded-ui--min-body-width)))
-      (setf (rounded-ui--geometry-body-width geometry) body-width
-            (rounded-ui--geometry-window-width geometry)
-            (window-pixel-width window))
-      (rounded-ui--redraw window state geometry))))
+         (margins (cons columns columns)))
+    (when (and existing (not (eq side (and split (rounded-ui--split-side split)))))
+      (rounded-ui--detach window existing))
+    (let ((state (with-memoization (gethash window rounded-ui--windows)
+                   (make-rounded-ui--state :buffer (current-buffer)
+                                           :fringes (window-fringes window)
+                                           :margins (window-margins window)))))
+      ;; Keep using the same edges while filtering hides the scrollbar.
+      (if (or side split)
+          (rounded-ui--refresh-split window side state geometry)
+        (when-let* (((rounded-ui--apply-layout window state geometry margins))
+                    (body-width (window-body-width window t))
+                    ((>= body-width rounded-ui--min-body-width)))
+          (setf (rounded-ui--geometry-body-width geometry) body-width
+                (rounded-ui--geometry-window-width geometry)
+                (window-pixel-width window))
+          (rounded-ui--redraw window state geometry))))))
 
 (defun rounded-ui--viewport (window)
   "Return the display inputs shared by layout and redisplay in WINDOW.
@@ -731,13 +838,17 @@ target list.  Ignore hook arguments."
 
 (defun rounded-ui--popup-current-p (window state)
   "Return non-nil if WINDOW still displays the popup recorded in STATE."
-  (when-let* ((key (and state (rounded-ui--state-key state))))
-    (with-current-buffer (window-buffer window)
-      (and (eq (current-buffer) (rounded-ui--state-buffer state))
-           (equal (rounded-ui--viewport window) (rounded-ui--redraw-key-viewport key))
-           (eq (window-parameter window 'mode-line-format)
-               (rounded-ui--redraw-key-window-mode-line key))
-           (rounded-ui--overlays-live-p state)))))
+  ;; Split edges are independent of scrolling.  Window state hooks
+  ;; already handle layout changes.
+  (or (and state (rounded-ui--state-split state))
+      (when-let* ((key (and state (rounded-ui--state-key state))))
+        (with-current-buffer (window-buffer window)
+          (and (eq (current-buffer) (rounded-ui--state-buffer state))
+               (equal (rounded-ui--viewport window)
+                      (rounded-ui--redraw-key-viewport key))
+               (eq (window-parameter window 'mode-line-format)
+                   (rounded-ui--redraw-key-window-mode-line key))
+               (rounded-ui--overlays-live-p state))))))
 
 (defun rounded-ui--pre-redisplay (window)
   "Sync changed popups before Emacs paints WINDOW."

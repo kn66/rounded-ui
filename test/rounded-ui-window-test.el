@@ -675,6 +675,31 @@ Restore the window layout before restoring the original mode setting."
           (rounded-ui-test--wait-for-layout)
           (should-not (window-parameter nil 'mode-line-format)))))))
 
+(ert-deftest rounded-ui-custom-mode-line-window-face ()
+  "Use each window's own face for unstyled text after switching windows."
+  (skip-unless (rounded-ui-test--outline-display-p 65 18))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format '("Status"))
+      (let ((top (selected-window))
+            (bottom (split-window-below))
+            (mode-line-in-non-selected-windows t))
+        (rounded-ui-window-mode 1)
+        (dolist (active (list top bottom))
+          (select-window active)
+          (rounded-ui-test--wait-for-layout)
+          (dolist (window (list top bottom))
+            (let* ((format (window-parameter window 'mode-line-format))
+                   (text (format-mode-line format nil window))
+                   (index (string-match "Status" text))
+                   (expected (if (eq window active)
+                                 'mode-line-active
+                               'mode-line-inactive)))
+              (should index)
+              (should (memq expected
+                            (flatten-tree (get-text-property index 'face text)))))))))))
+
 (ert-deftest rounded-ui-inactive-mode-line-caps ()
   "Keep both caps visible when the inactive face matches the buffer."
   (skip-unless (rounded-ui-test--outline-display-p 65 18))

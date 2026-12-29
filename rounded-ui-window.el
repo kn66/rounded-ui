@@ -343,7 +343,7 @@ MAX-RADIUS bounds the corners.  CHANGED means FORMAT was replaced."
     (when (and (> radius 0) (>= width (+ (* 2 radius) char-width)))
       (list width char-width height radius bg
             (rounded-ui--svg-color (face-background face frame 'default) frame)
-            border standard param (if header face t)))))
+            border standard param face))))
 
 (defun rounded-ui--capsule-text (param base face)
   "Format PARAM with BASE and apply FACE over individual field faces."

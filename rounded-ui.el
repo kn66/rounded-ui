@@ -959,12 +959,10 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
       (progn
         (advice-add 'set-window-buffer :around #'rounded-ui--keep-margins)
         (advice-add 'split-window :around #'rounded-ui--inherit-margins)
-        (advice-add 'git-gutter:set-window-margin :before #'rounded-ui--yield-gutter)
         (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
         (rounded-ui--inline-sync))
     (advice-remove 'set-window-buffer #'rounded-ui--keep-margins)
     (advice-remove 'split-window #'rounded-ui--inherit-margins)
-    (advice-remove 'git-gutter:set-window-margin #'rounded-ui--yield-gutter)
     (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
     (rounded-ui--inline-clear)))
 

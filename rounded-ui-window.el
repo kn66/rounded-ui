@@ -48,12 +48,14 @@ The bottom divider also separates the last window from the minibuffer."
   "Outer corner radius in pixels for ordinary windows."
   :type 'natnum :group 'rounded-ui)
 
-(defcustom rounded-ui-window-gutter-modes
-  '(git-gutter-mode diff-hl-margin-local-mode)
-  "Buffer-local modes whose single-column gutter can share a window border.
-The gutter must use one margin and leave the opposite margin free.
-Set to nil to leave all existing margins alone."
-  :type '(repeat symbol) :group 'rounded-ui)
+(defcustom rounded-ui-window-gutter-modes 'auto
+  "Which single-column gutters can share a window border.
+With `auto', detect one-column signs in margin overlays.  A list of
+buffer-local mode variables enables sharing when any is non-nil, even
+before a sign appears.  Set to nil to leave existing margins alone."
+  :type '(choice (const :tag "Detect margin signs" auto)
+                 (repeat symbol))
+  :group 'rounded-ui)
 
 (defcustom rounded-ui-header-line-radius 8
   "Top corner radius for header lines in pixels, or nil to leave them alone."
@@ -130,6 +132,54 @@ Persistent FRINGES belong to the window.  GUTTER-VIEW is the range
   "Add one border column to each side of MARGINS."
   (cons (1+ (or (car margins) 0)) (1+ (or (cdr margins) 0))))
 
+(defun rounded-ui--marker-side (overlay window)
+  "Return the margin of OVERLAY's one-column line-start sign in WINDOW."
+  (let ((str (overlay-get overlay 'before-string))
+        (pos (overlay-start overlay)))
+    (when (and (stringp str) (= (length str) 1)
+               (or (not (overlay-get overlay 'window))
+                   (eq (overlay-get overlay 'window) window))
+               (or (= pos (point-min)) (eq (char-before pos) ?\n)))
+      (pcase (get-text-property 0 'display str)
+        (`((margin ,side) ,(and (pred stringp) label))
+         (and (= (string-width label) 1) side))))))
+
+(defun rounded-ui--visible-gutter (window)
+  "Return the one-sided margin indicated by visible signs in WINDOW."
+  (with-current-buffer (window-buffer window)
+    (let* ((start (max (point-min) (window-start window)))
+           (end (window-end window))
+           (limit (if (and end (> end start)) (min end (point-max))
+                    (rounded-ui--gutter-end window start))))
+      (cl-loop for ov in (overlays-in start limit)
+               when (>= (overlay-start ov) start)
+               thereis (pcase (rounded-ui--marker-side ov window)
+                         ('left-margin '(1 . nil))
+                         ('right-margin '(nil . 1)))))))
+
+(defun rounded-ui--listed-gutter-p ()
+  "Return non-nil when an explicitly listed gutter mode is active."
+  (and (listp rounded-ui-window-gutter-modes)
+       (cl-some (lambda (mode) (and (boundp mode) (symbol-value mode)))
+                rounded-ui-window-gutter-modes)))
+
+(defun rounded-ui--new-gutter (window)
+  "Detect a sign in a free margin or a column reserved by us in WINDOW."
+  (with-current-buffer (window-buffer window)
+    (let ((current (window-margins window))
+          (saved (rounded-ui--owned-margins window)))
+      (if saved
+          ;; A new sign can reuse a border column without changing either width.
+          (and (equal current '(1 . 1))
+               (equal (rounded-ui--margin-state-margins saved) '(nil . nil))
+               (or (eq rounded-ui-window-gutter-modes 'auto)
+                   (rounded-ui--listed-gutter-p))
+               (rounded-ui--visible-gutter window))
+        (and (eq rounded-ui-window-gutter-modes 'auto)
+             (member current '((1 . nil) (nil . 1)))
+             (equal current (rounded-ui--visible-gutter window))
+             current)))))
+
 (defun rounded-ui--base-margins (window)
   "Return WINDOW's margins without the columns we still own."
   (let ((current (window-margins window))
@@ -137,8 +187,9 @@ Persistent FRINGES belong to the window.  GUTTER-VIEW is the range
     (if (not saved) current
       (let* ((base (rounded-ui--margin-state-margins saved))
              (expected (rounded-ui--expanded-margins base)))
-        (cons (if (eq (car current) (car expected)) (car base) (car current))
-              (if (eq (cdr current) (cdr expected)) (cdr base) (cdr current)))))))
+        (or (rounded-ui--new-gutter window)
+            (cons (if (eq (car current) (car expected)) (car base) (car current))
+                  (if (eq (cdr current) (cdr expected)) (cdr base) (cdr current))))))))
 
 (defun rounded-ui--margin-layout (window)
   "Return (COLUMN-WIDTH . RIGHT-GUTTER) for compatible margins in WINDOW."
@@ -146,8 +197,10 @@ Persistent FRINGES belong to the window.  GUTTER-VIEW is the range
     (when (or (equal base '(nil . nil))
               (and (member base '((1 . nil) (nil . 1)))
                    (with-current-buffer (window-buffer window)
-                     (cl-some (lambda (mode) (and (boundp mode) (symbol-value mode)))
-                              rounded-ui-window-gutter-modes))))
+                     (if (eq rounded-ui-window-gutter-modes 'auto)
+                         (or (rounded-ui--owned-margins window)
+                             (rounded-ui--new-gutter window))
+                       (rounded-ui--listed-gutter-p)))))
       (cons (frame-char-width (window-frame window)) (cdr base)))))
 
 (defun rounded-ui--keep-margins (set-buffer window buffer &optional keep-margins)
@@ -200,15 +253,6 @@ Pass ARGS through to SPLIT."
                    (equal (window-fringes window) (list left right nil persistent)))
           (apply #'set-window-fringes window fringes)))))
   (remhash window rounded-ui--side-margins))
-
-(defun rounded-ui--yield-gutter (width)
-  "Release our columns before git-gutter requests a positive WIDTH.
-Its setter copies the right margin and can reuse our exact left width,
-so after the call neither margin change would be observable."
-  (when-let* (((> width 0))
-              (window (get-buffer-window))
-              (saved (rounded-ui--owned-margins window)))
-    (rounded-ui--release-margins window saved)))
 
 (defun rounded-ui--reserve-margins (window)
   "Use one empty column at each outer edge of WINDOW for vertical rules."
@@ -283,15 +327,6 @@ Return non-nil if any hidden text was skipped."
               (if (rounded-ui--org-prefixes start end marks)
                   'partial
                 (list start end (buffer-modified-tick))))))))
-
-(defun rounded-ui--right-marker (overlay)
-  "Return OVERLAY's one-column right margin marker, if any."
-  (let ((str (overlay-get overlay 'before-string)))
-    (and (stringp str) (= (length str) 1)
-         (pcase (get-text-property 0 'display str)
-           (`((margin right-margin) ,(and (pred stringp) label))
-            (= (string-width label) 1)))
-         str)))
 
 (defun rounded-ui--gutter-start (window saved)
   "Keep the first row in WINDOW in the same drawing order as later rows.
@@ -416,8 +451,8 @@ Consult OTHERS only for positions outside the current START to END."
     (dolist (ov (overlays-in start end))
       (let ((pos (overlay-start ov)))
         (when-let* (((<= start pos)) ((< pos end))
-                    ((or (= pos (point-min)) (eq (char-before pos) ?\n)))
-                    (marker (rounded-ui--right-marker ov))
+                    ((eq (rounded-ui--marker-side ov window) 'right-margin))
+                    (marker (overlay-get ov 'before-string))
                     ((not (gethash pos markers))))
           (puthash pos marker markers))))
     (with-silent-modifications
@@ -544,7 +579,9 @@ Draw the outline in COLOR over BG, at the lower edge if BOTTOM is set."
   "Request layout when WINDOW's line formats or prefix ownership changes."
   (let ((entry (gethash (current-buffer) rounded-ui--inline-prefixes))
         (formats (gethash window rounded-ui--line-formats)))
-    (when (or (and formats
+    (when (or (and formats (or entry (not line-prefix))
+                   (rounded-ui--new-gutter window))
+              (and formats
                    (or (not (eq header-line-format (car formats)))
                        (not (eq mode-line-format (cdr formats)))))
               (if entry

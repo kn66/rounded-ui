@@ -188,19 +188,18 @@ Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
 different character width or belongs to a popup or side window.
 
-With `git-gutter-mode` or `diff-hl-margin-mode`, a one-column gutter
-fits inside the border. The gutter keeps its column and the border adds
-one more. This works on the left and with `diff-hl-side` set to `right`.
-The mode leaves wider gutters, two-sided margins and other packages'
-margins alone and skips the side borders in those cases.
+By default, `rounded-ui-window-gutter-modes` is `auto`. A visible
+one-column sign in an overlay's `before-string` at the start of a line
+identifies a gutter. The sign can use the left or right margin, as in
+`git-gutter-mode` and `diff-hl-margin-mode`. The border gets a separate
+column outside the gutter. Wider and two-sided margins stay untouched.
 
-The experimental `rounded-ui-window-gutter-modes` list names the
-buffer-local modes eligible for this layout. Right-side markers must
-use a one-column margin glyph in an overlay's `before-string` at the
-start of a line. As you scroll, the mode restores the original line
-prefixes outside the ranges needed by all windows showing the buffer.
-Set the list to `nil` before enabling window outlines
-to leave all existing margins alone.
+An existing margin without a visible sign keeps its original layout
+until a sign appears. To share a one-column margin even before the
+first sign appears, set `rounded-ui-window-gutter-modes` to a list of
+buffer-local mode variables. Set it to `nil` to leave existing margins
+alone. As you scroll, the mode restores the original line prefixes
+outside the ranges needed by all windows showing the buffer.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window

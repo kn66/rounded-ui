@@ -6,7 +6,10 @@ Add rounded SVG borders to Emacs. Choose either global mode or use both.
   such as Corfu. It also rounds all tabs when the tab bar is visible.
 - `rounded-ui-window-mode` decorates ordinary windows with rounded edges.
 
-![Rounded borders around the minibuffer and child frames](preview.png)
+![Rounded tabs, split windows and the active minibuffer](screenshots/reddit-minibuffer.png)
+
+The preview uses a custom dark palette. See the [theme gallery](#theme-gallery)
+for the same layout in Modus and Solarized.
 
 ## Installation
 
@@ -76,6 +79,8 @@ its standalone spacing.
 
 ## Child frames
 
+![Corfu completion popup in a split window with rounded tabs](screenshots/reddit-corfu.png)
+
 The package that opens a popup controls its width and horizontal position.
 `rounded-ui-mode` uses the existing child frame and adds no gap between
 adjacent popups. You can remove the old `rounded-ui-gap` setting.
@@ -110,6 +115,13 @@ the end. This also applies when wrapped text fits exactly.
 A non-wrapping menu that fits exactly draws the border with its text so
 it can shrink to one row. An existing mode line takes priority, so the
 bottom edge may scroll with the text.
+
+<details>
+<summary>Minibuffer and child frame with window outlines disabled</summary>
+
+![Rounded borders around the minibuffer and child frames](preview.png)
+
+</details>
 
 ## Rounded tabs
 
@@ -165,6 +177,25 @@ the spacing and mode lines together. Set the gap to `nil` to restore
 the border and divider settings. Disabling the mode also restores the
 widths and colors it still controls. It creates no child frames,
 overlays or idle timers.
+
+## Theme gallery
+
+Both modes are enabled in each screenshot. The borders use the theme's
+colors. Select an image to see it at full size.
+
+### Modus
+
+| Modus Operandi (light) | Modus Vivendi (dark) |
+| --- | --- |
+| [![Fido Vertical with Modus Operandi](screenshots/modus-operandi-minibuffer.png)](screenshots/modus-operandi-minibuffer.png) | [![Fido Vertical with Modus Vivendi](screenshots/modus-vivendi-minibuffer.png)](screenshots/modus-vivendi-minibuffer.png) |
+| [![Corfu with Modus Operandi](screenshots/modus-operandi-corfu.png)](screenshots/modus-operandi-corfu.png) | [![Corfu with Modus Vivendi](screenshots/modus-vivendi-corfu.png)](screenshots/modus-vivendi-corfu.png) |
+
+### Solarized
+
+| Solarized Light | Solarized Dark |
+| --- | --- |
+| [![Fido Vertical with Solarized Light](screenshots/solarized-light-minibuffer.png)](screenshots/solarized-light-minibuffer.png) | [![Fido Vertical with Solarized Dark](screenshots/solarized-dark-minibuffer.png)](screenshots/solarized-dark-minibuffer.png) |
+| [![Corfu with Solarized Light](screenshots/solarized-light-corfu.png)](screenshots/solarized-light-corfu.png) | [![Corfu with Solarized Dark](screenshots/solarized-dark-corfu.png)](screenshots/solarized-dark-corfu.png) |
 
 ## Customization
 

@@ -736,6 +736,24 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (should (equal margins (window-margins window)))
       (should (equal fringes (window-fringes window))))))
 
+(ert-deftest rounded-ui-popup-company-box-without-scrollbar ()
+  "Keep the outline when company-box resets the candidate margins."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame main 30 3 (left-fringe . 0) (right-fringe . 0)
+                                 (vertical-scroll-bars . nil))
+    (setq-local mode-line-format nil truncate-lines t)
+    (insert "elsp\nelsewhere\nelsrdmecollapse")
+    (set-window-buffer main (current-buffer))
+    (cl-letf (((symbol-function 'company-box--prevent-changes)
+               (lambda () (set-window-margins nil 0 0))))
+      (add-hook 'window-configuration-change-hook #'company-box--prevent-changes t t)
+      (rounded-ui-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (should (equal (window-fringes main) '(1 1 nil nil)))
+      (should (> (window-header-line-height main) 0))
+      (should (> (window-mode-line-height main) 0))
+      (should (equal (window-margins main) '(nil . nil))))))
+
 (ert-deftest rounded-ui-popup-narrow-side ()
   "Share the outline with a two-column scrollbar on either side."
   (skip-unless (rounded-ui-test--svg-display-p))

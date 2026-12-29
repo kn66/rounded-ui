@@ -1,6 +1,25 @@
 ;;; rounded-ui-window.el --- Ordinary window outlines -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 kn66
+
+;; Author: kn66 <kn66@users.noreply.github.com>
+;; Assisted-by: Codex:gpt-6
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is part of rounded-ui.
+;;
+;; rounded-ui is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; rounded-ui is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with rounded-ui.  If not, see <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
 
@@ -99,7 +118,8 @@ If unspecified, mix 25% of the default foreground into the background."
          saved)))
 
 (defun rounded-ui--keep-margins (set-buffer window buffer &optional keep-margins)
-  "Transfer reserved columns when SET-BUFFER preserves WINDOW's margins."
+  "Call SET-BUFFER on WINDOW and BUFFER with KEEP-MARGINS.
+Transfer reserved columns when the margins are preserved."
   (let* ((target (or window (selected-window)))
          (saved (and keep-margins (rounded-ui--owned-margins target))))
     (prog1 (funcall set-buffer window buffer keep-margins)
@@ -108,7 +128,8 @@ If unspecified, mix 25% of the default foreground into the background."
         (setf (rounded-ui--margin-state-buffer saved) (window-buffer target))))))
 
 (defun rounded-ui--inherit-margins (split &optional window &rest args)
-  "Track margins copied by SPLIT from WINDOW into a new window."
+  "Track margins copied by SPLIT from WINDOW into a new window.
+Pass ARGS through to SPLIT."
   (let* ((source (or window (selected-window)))
          (saved (rounded-ui--owned-margins source))
          (new (apply split window args)))
@@ -255,7 +276,9 @@ Return non-nil if any hidden text was skipped."
                      rounded-ui--inline-prefixes)))))))
 
 (defun rounded-ui--inline-edge (width left right radius bg color bottom)
-  "Build two small SVG corners and a one-pixel rule for a free line."
+  "Build an edge of WIDTH pixels with rounded corners and a one-pixel rule.
+Allow for LEFT and RIGHT fringe widths and use corner radius RADIUS.
+Draw the outline in COLOR over BG, at the lower edge if BOTTOM is set."
   (let* ((h (max 4 radius))
          (w (+ h (max left right) 1))
          (ascent (if bottom 100 0))

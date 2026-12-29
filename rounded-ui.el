@@ -1,13 +1,37 @@
 ;;; rounded-ui.el --- SVG borders for minibuffers, child frames and windows -*- lexical-binding: t; -*-
 
-;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Copyright (C) 2026 kn66
 
+;; Author: kn66 <kn66@users.noreply.github.com>
+;; Assisted-by: Codex:gpt-6
+;; Maintainer: kn66 <kn66@users.noreply.github.com>
+;; URL: https://github.com/kn66/rounded-ui
+;; Keywords: convenience, frames
 ;; Version: 0.6.2
 ;; Package-Requires: ((emacs "31.1"))
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is part of rounded-ui.
+;;
+;; rounded-ui is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; rounded-ui is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with rounded-ui.  If not, see <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
-;; Enable `rounded-ui-mode' for minibuffers, child frames and tabs.
-;; Enable `rounded-ui-window-mode' separately for ordinary window outlines.
+
+;; Draw rounded borders in graphical Emacs using SVG.
+;; Enable `rounded-ui-mode' to decorate the active minibuffer, single-window
+;; child frames and visible tabs.  Enable `rounded-ui-window-mode' to draw
+;; outlines around ordinary windows.  The two modes work independently.
 
 ;;; Code:
 
@@ -35,8 +59,8 @@ Key tracks changes that require new overlays.  Row-cache holds the
 last border strings as (GEOMETRY . ROWS).  Footer holds the original
 mode line parameter, replacement and geometry while pinned.
 Margins and fringes hold the original values.  Applied and outside
-hold the last values installed by this mode.  Prospects-height holds
-(APPLIED . ORIGINAL) when this mode limits Icomplete candidates."
+hold the last values installed by this mode.  Prospects-height
+holds (APPLIED . ORIGINAL) when this mode limits Icomplete candidates."
   buffer margins applied fringes outside
   overlays wrap-sources key row-cache
   original-height content-height expanded
@@ -180,7 +204,7 @@ Preserve properties that the completion package has since replaced."
 
 (defun rounded-ui--popup-margins (window state)
   "Return WINDOW's margins without columns added by Rounded UI.
-Keep later changes on either side of the popup independently."
+Use STATE to preserve later changes on either side independently."
   (let ((current (window-margins window))
         (original (rounded-ui--state-margins state))
         (applied (rounded-ui--state-applied state)))
@@ -326,10 +350,10 @@ position in the same parent frame.  Keep the popup within the parent."
                     (start (rounded-ui--state-origin peer))
                     ((= x (car start))))
           (let* ((peer-extra (rounded-ui--extra-height other peer))
-                 (distance (if up (- (cdr start) bottom)
+                 (peer-gap (if up (- (cdr start) bottom)
                              (- (+ y peer-extra) (cdr start)
                                 (frame-pixel-height other-frame)))))
-            (when (<= -2 distance (1- peer-extra))
+            (when (<= -2 peer-gap (1- peer-extra))
               (cl-incf top (if up (- peer-extra) peer-extra))))))
 
       (setq top (max 0 (min top max-top)))

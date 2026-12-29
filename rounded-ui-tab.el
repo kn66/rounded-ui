@@ -1,6 +1,25 @@
 ;;; rounded-ui-tab.el --- Rounded tab styling -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 kn66
+
+;; Author: kn66 <kn66@users.noreply.github.com>
+;; Assisted-by: Codex:gpt-6
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is part of rounded-ui.
+;;
+;; rounded-ui is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; rounded-ui is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with rounded-ui.  If not, see <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
 
@@ -48,7 +67,7 @@
          (string-match-p (rx bos "tab-" (+ digit) eos) (symbol-name key))))))
 
 (defun rounded-ui--size-tabs (resize items)
-  "Reserve both rounded ends of each tab before RESIZE distributes space."
+  "Reserve space for rounded tabs before calling RESIZE on ITEMS."
   (let ((count (if (rounded-ui--svg-supported-p)
                    (cl-count-if #'rounded-ui--tab-item-p items)
                  0)))

@@ -149,8 +149,8 @@ Restore the window layout before restoring the original mode setting."
           (should (equal-including-properties (get-text-property hidden prop)
                                               (plist-get original prop))))))))
 
-(ert-deftest rounded-ui-org-modern-block-prefixes ()
-  "Keep both borders alongside Org Modern bitmaps and hidden block markup."
+(ert-deftest rounded-ui-org-fringe-prefixes ()
+  "Keep both borders alongside fringe bitmaps and hidden block markup."
   (skip-unless (rounded-ui-test--outline-display-p 50))
   (rounded-ui-test--with-single-window
     (dolist (indent '(nil t))
@@ -163,17 +163,15 @@ Restore the window layout before restoring the original mode setting."
         (when indent
           (org-indent-mode 1)
           (org-indent-indent-buffer))
-        ;; Model Org Modern's font-lock properties without requiring it.
-        (setq-local org-modern-mode t)
-        (add-to-invisibility-spec 'org-modern)
+        (add-to-invisibility-spec 'hidden-markup)
         (let ((start (point))
               (end (pos-bol 3))
               (bitmap (propertize " " 'display '(left-fringe right-triangle))))
           (unless indent
             (add-text-properties start (point-max)
                                  (list 'line-prefix bitmap 'wrap-prefix bitmap)))
-          (put-text-property start (+ start 8) 'invisible 'org-modern)
-          (put-text-property end (+ end 6) 'invisible 'org-modern)
+          (put-text-property start (+ start 8) 'invisible 'hidden-markup)
+          (put-text-property end (+ end 6) 'invisible 'hidden-markup)
           (let ((original (buffer-substring start (point-max))))
             (rounded-ui-window-mode 1)
             (rounded-ui-test--wait-for-layout)

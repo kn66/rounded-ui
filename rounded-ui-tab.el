@@ -66,9 +66,17 @@
      (or (eq key 'current-tab)
          (string-match-p (rx bos "tab-" (+ digit) eos) (symbol-name key))))))
 
+(defvar rounded-ui--plain-tabs nil
+  "Non-nil when tab labels are being collected as text.")
+
+(defun rounded-ui--plain-tab-keymap (make-keymap &rest args)
+  "Call MAKE-KEYMAP with ARGS without adding SVG placeholders to names."
+  (let ((rounded-ui--plain-tabs t))
+    (apply make-keymap args)))
+
 (defun rounded-ui--size-tabs (resize items)
   "Reserve space for rounded tabs before calling RESIZE on ITEMS."
-  (let ((count (if (rounded-ui--svg-supported-p)
+  (let ((count (if (and (not rounded-ui--plain-tabs) (rounded-ui--svg-supported-p))
                    (cl-count-if #'rounded-ui--tab-item-p items)
                  0)))
     (if (zerop count)
@@ -79,7 +87,7 @@
 
 (defun rounded-ui--format-tab (keymap)
   "Round each tab in KEYMAP after Emacs has sized the tabs."
-  (if (not (rounded-ui--svg-supported-p))
+  (if (or rounded-ui--plain-tabs (not (rounded-ui--svg-supported-p)))
       keymap
     (let* ((height (frame-char-height))
            (radius (rounded-ui--auto-radius height))
@@ -101,11 +109,14 @@
 
 (defun rounded-ui--set-tab-advice (enabled)
   "Install tab sizing and rendering advice when ENABLED, else remove it."
-  (pcase-dolist (`(,target ,where ,fn)
+  ;; The outer filter runs last, after other filters add group names.
+  (pcase-dolist (`(,target ,where ,fn . ,props)
                  '((tab-bar-auto-width :around rounded-ui--size-tabs)
-                   (tab-bar-make-keymap-1 :filter-return rounded-ui--format-tab)))
+                   (tab-bar-echo-area-make-keymap :around rounded-ui--plain-tab-keymap)
+                   (tab-bar-make-keymap-1 :filter-return rounded-ui--format-tab
+                                          (depth . -90))))
     (if enabled
-        (advice-add target where fn)
+        (advice-add target where fn props)
       (advice-remove target fn))))
 
 (provide 'rounded-ui-tab)

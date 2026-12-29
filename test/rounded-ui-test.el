@@ -86,6 +86,59 @@
             (should (equal-including-properties (tab-bar-make-keymap) plain))))
       (rounded-ui-mode (if enabled 1 -1)))))
 
+(ert-deftest rounded-ui-tab-group-prefix-order ()
+  "Enclose tab-bar-groups style prefixes regardless of activation order."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let ((enabled rounded-ui-mode)
+        (tab-bar-format '(tab-bar-format-tabs))
+        (tab-bar-auto-width nil)
+        (tab-bar-close-button-show nil)
+        (tab-bar-tabs-function
+         (lambda (&optional _frame) '((current-tab (name . "Work")))))
+        (group (lambda (map)
+                 (let ((item (assq 'current-tab map)))
+                   (setf (nth 2 item) (concat "Code " (nth 2 item))))
+                 map)))
+    (unwind-protect
+        (dolist (first '(t nil))
+          (rounded-ui-mode -1)
+          (when first (rounded-ui-mode 1))
+          (advice-add 'tab-bar-make-keymap-1 :filter-return group)
+          (unless first (rounded-ui-mode 1))
+          (let ((label (nth 2 (assq 'current-tab (tab-bar-make-keymap)))))
+            (should (get-text-property 0 'display label))
+            (should (string-prefix-p "Code " (substring label 1 -1))))
+          (advice-remove 'tab-bar-make-keymap-1 group))
+      (advice-remove 'tab-bar-make-keymap-1 group)
+      (rounded-ui-mode (if enabled 1 -1)))))
+
+(ert-deftest rounded-ui-tab-echo-area-plain-names ()
+  "Keep echo-area names intact without disabling the tab bar's SVG caps."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let ((enabled rounded-ui-mode)
+        (tab-bar-format '(tab-bar-format-tabs))
+        (tab-bar-auto-width nil)
+        (tab-bar-close-button-show nil)
+        (tab-bar-tab-hints nil)
+        (tab-bar-tabs-function
+         (lambda (&optional _frame)
+           '((current-tab (name . "Work")) (tab (name . " Notes "))))))
+    (unwind-protect
+        (progn
+          (rounded-ui-mode -1)
+          (cl-letf (((symbol-function 'tab-bar-echo-area-make-keymap)
+                     (lambda () (tab-bar-make-keymap))))
+            (unwind-protect
+                (let ((plain (tab-bar-make-keymap)))
+                  (rounded-ui-mode 1)
+                  (let ((echo (funcall (symbol-function 'tab-bar-echo-area-make-keymap)))
+                        (bar (tab-bar-make-keymap)))
+                    (dolist (key '(current-tab tab-2))
+                      (should (equal (nth 2 (assq key echo)) (nth 2 (assq key plain))))
+                      (should (get-text-property 0 'display (nth 2 (assq key bar)))))))
+              (rounded-ui-mode -1))))
+      (rounded-ui-mode (if enabled 1 -1)))))
+
 (ert-deftest rounded-ui-inactive-tab-color ()
   "Keep the inactive tab distinct when its background matches the bar."
   (skip-unless (rounded-ui-test--svg-display-p))
@@ -700,6 +753,23 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
                 (`(,_ ,_) t)))
       (rounded-ui-mode -1)
       (should (= height (frame-text-height frame))))))
+
+(ert-deftest rounded-ui-popup-documentation-at-end ()
+  "Keep a newly fitted company-box style document visible with point at end."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 3 (visibility . nil))
+    (setq-local mode-line-format nil truncate-lines nil)
+    (insert "demo-function-13 details")
+    (rounded-ui-mode 1)
+    (set-window-buffer window (current-buffer))
+    (pcase-let ((`(,width . ,height) (window-text-pixel-size window nil nil 10000 10000))
+                (window-min-height 1))
+      (set-frame-size frame width height t))
+    (make-frame-visible frame)
+    (rounded-ui-test--wait-for-layout)
+    (should (= (window-start window) (point-min)))
+    (should (pos-visible-in-window-p (point-min) window))
+    (should (pos-visible-in-window-p (1- (point-max)) window))))
 
 (ert-deftest rounded-ui-popup-remeasured-wrapped-text ()
   "Show the entire last line when a popup owner refits replacement text."

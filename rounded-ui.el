@@ -308,6 +308,12 @@ Save the original height and new size in STATE."
       (setf (rounded-ui--state-original-height state) height)
       (let ((window-min-height 1))
         (set-frame-height frame target nil t))
+      ;; The first redisplay can still use a full-height mode line for
+      ;; the new footer and scroll to point at the end of a short doc.
+      (when (and (> delta 0) (not (minibufferp)) (not truncate-lines)
+                 (= (window-start window) (point-min))
+                 (= (window-point window) (point-max)))
+        (set-window-start window (point-min)))
       (setf (rounded-ui--state-expanded state) (rounded-ui--size frame)))))
 
 (defun rounded-ui--extra-height (window state)

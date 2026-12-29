@@ -675,6 +675,64 @@ Restore the window layout before restoring the original mode setting."
           (rounded-ui-test--wait-for-layout)
           (should-not (window-parameter nil 'mode-line-format)))))))
 
+(defun rounded-ui-test--mode-line-tail (window)
+  "Return the last visible non-space character on WINDOW's mode line."
+  (let ((y (- (window-pixel-height window) (window-bottom-divider-width window)
+              (/ (window-mode-line-height window) 2))))
+    (cl-loop for x downfrom (- (window-pixel-width window)
+                              (window-right-divider-width window) 1) to 0
+             for pos = (posn-string (posn-at-x-y x y window t))
+             when (and pos (< (cdr pos) (length (car pos)))
+                       (/= (aref (car pos) (cdr pos)) ?\s))
+             return (aref (car pos) (cdr pos)))))
+
+(ert-deftest rounded-ui-mode-line-tight-fields ()
+  "Keep the final field when padding or caps would push it offscreen."
+  (skip-unless (rounded-ui-test--outline-display-p 65))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (rounded-ui-window-mode 1)
+      (let ((window (split-window-right)))
+        (rounded-ui-test--wait-for-layout)
+        (let* ((width (- (window-pixel-width window)
+                         (window-right-divider-width window)))
+               (columns (/ (- width 2) (frame-char-width))))
+          (dolist (padding '("      " "" "      "))
+            (let ((original (list (make-string (- columns 7 (length padding)) ?x)
+                                  padding "(Magit)")))
+              (setq-local mode-line-format original)
+              (force-mode-line-update t)
+              (rounded-ui-test--wait-for-layout)
+              (should (eq (rounded-ui-test--mode-line-tail window) ?\)))
+              (should (eq mode-line-format original))
+              (let ((y (- (window-pixel-height window)
+                          (window-bottom-divider-width window)
+                          (/ (window-mode-line-height window) 2))))
+                (should (eq (and (posn-image (posn-at-x-y (- width 2) y window t)) t)
+                            (not (string-empty-p padding))))))))))))
+
+(ert-deftest rounded-ui-mode-line-aligned-tail ()
+  "Inset a right-aligned field without modifying the package's spacer."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (let* ((offset (- (window-pixel-width) (window-right-divider-width)
+                        (string-pixel-width "Text")))
+             (target `(space :align-to (+ left-margin (,offset))))
+             (spacer (propertize " " 'display (copy-tree target))))
+        (setq-local mode-line-format (list "Left" spacer "Text"))
+        (force-mode-line-update)
+        (rounded-ui-test--wait-for-layout)
+        (should (eq (rounded-ui-test--mode-line-tail (selected-window)) ?t))
+        (should (equal (get-text-property 0 'display spacer) target))
+        (let ((y (- (window-pixel-height) (window-bottom-divider-width)
+                    (/ (window-mode-line-height) 2))))
+          (should (posn-image (posn-at-x-y (- (window-pixel-width) 2) y nil t))))))))
+
 (ert-deftest rounded-ui-custom-mode-line-window-face ()
   "Use each window's own face for unstyled text after switching windows."
   (skip-unless (rounded-ui-test--outline-display-p 65 18))

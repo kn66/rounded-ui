@@ -345,12 +345,58 @@ MAX-RADIUS bounds the corners.  CHANGED means FORMAT was replaced."
             (rounded-ui--svg-color (face-background face frame 'default) frame)
             border standard param face))))
 
-(defun rounded-ui--capsule-text (param base face)
-  "Format PARAM with BASE and apply FACE over individual field faces."
-  (let ((text (format-mode-line (symbol-value param) base)))
-    (add-face-text-property 0 (length text) face nil text)
-    ;; Emacs interprets percent escapes again in an :eval result.
-    (replace-regexp-in-string "%" "\\&\\&" text t)))
+(defun rounded-ui--capsule-text (text face)
+  "Apply FACE to formatted TEXT and escape percents for redisplay."
+  (add-face-text-property 0 (length text) face nil text)
+  ;; Emacs interprets percent escapes again in an :eval result.
+  (replace-regexp-in-string "%" "\\&\\&" text t))
+
+(defun rounded-ui--inset-alignments (text radius)
+  "Move window-relative alignment targets in TEXT inward by RADIUS pixels."
+  (let ((i 0))
+    (while (< i (length text))
+      (let ((end (next-single-property-change i 'display text (length text)))
+            (display (get-text-property i 'display text)))
+        (when-let* (((eq (car-safe display) 'space))
+                    (target (plist-get (cdr display) :align-to))
+                    (props (copy-sequence (cdr display))))
+          (put-text-property i end 'display
+                             (cons 'space (plist-put props :align-to
+                                                     `(- ,target (,radius))))
+                             text))
+        (setq i end)))))
+
+(defun rounded-ui--compact-padding (text)
+  "Display repeated plain spaces in TEXT as one space.
+Keep the original characters and leave images and alignment spaces alone."
+  (let ((i 0))
+    (save-match-data
+      (while (string-match "  +" text i)
+        (let ((end (match-end 0)))
+          (setq i (match-beginning 0))
+          (while (< i end)
+            (let ((next (next-single-property-change i 'display text end)))
+              (when (and (> (- next i) 1) (not (get-text-property i 'display text)))
+                (put-text-property i next 'display '(space :width 1) text))
+              (setq i next))))))))
+
+(defun rounded-ui--fit-mode-line (base face width radius columns caps gap)
+  "Fit the mode line between CAPS with GAP in WIDTH pixels.
+Use BASE and FACE for the text and reserve RADIUS pixels on each side.
+Use the COLUMNS limit only for lines wider than the entire window."
+  (let* ((text (format-mode-line mode-line-format base))
+         (available (- width (* 2 radius)))
+         (pixels (string-pixel-width text))
+         (overflow (when (> pixels available)
+                     (rounded-ui--compact-padding text)
+                     (> (string-pixel-width text) available))))
+    (if (and overflow (<= pixels width))
+        ;; The text fits only without corners.  Avoid evaluating fields twice.
+        (replace-regexp-in-string "%" "\\&\\&" text t)
+      (rounded-ui--inset-alignments text radius)
+      (let ((label (rounded-ui--capsule-text text face)))
+        (list (car caps) (if overflow (list (- columns) label) label)
+              gap (cdr caps))))))
 
 (defun rounded-ui--capsule (width char-width height radius bg fill stroke standard param base)
   "Fit live text from PARAM with BASE face between two caps in WIDTH pixels.
@@ -367,10 +413,14 @@ STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
          (columns (/ (- width (* 2 radius)) char-width))
          (gap (propertize " " 'face body
                           'display `(space :align-to (+ left-margin (,(- width radius)))))))
-    (list (car caps)
-          `(,(- columns) (:eval (rounded-ui--capsule-text
-                                ',param ',base ',(if standard body rules))))
-          gap (cdr caps))))
+    (if (eq param 'mode-line-format)
+        (list `(:eval (rounded-ui--fit-mode-line
+                       ',base ',(if standard body rules)
+                       ,width ,radius ,columns ',caps ,gap)))
+      (list (car caps)
+            `(,(- columns) (:eval (rounded-ui--capsule-text
+                                    (format-mode-line ,param ',base) ',rules)))
+            gap (cdr caps)))))
 
 (defun rounded-ui--inline-format (param key)
   "Build a format for PARAM using cached images for geometry and colors KEY."

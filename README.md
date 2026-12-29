@@ -151,9 +151,11 @@ intact, including segment colors, images, and mouse bindings.
 Custom mode lines such as doom-modeline and moody need no integration code.
 Window-specific format parameters take precedence.
 
-The rounded ends take space on both sides. Narrow windows and formats
-that align text to the full window width can truncate the last fields.
-Set `rounded-ui-header-line-radius` or `rounded-ui-mode-line-radius` to
+The mode line moves right-aligned fields inward to clear the corners.
+When space is tight, repeated spaces display as one. If the original
+line fits only without corners, the mode skips them for that redisplay.
+Mode lines wider than the window and narrow header lines can still be
+truncated. Set `rounded-ui-header-line-radius` or `rounded-ui-mode-line-radius` to
 `nil` before enabling the mode to leave that line unchanged.
 
 The sides use the same narrow spaces as the minibuffer. Each window

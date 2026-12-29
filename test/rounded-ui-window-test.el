@@ -514,7 +514,7 @@ Restore the window layout before restoring the original mode setting."
           (delete-other-windows))))))
 
 (ert-deftest rounded-ui-right-gutter-scroll-delta ()
-  "Update only incoming rows and live marker changes in overlapping views."
+  "Update only entering, leaving or changed signs, skipping unmarked rows."
   (skip-unless (rounded-ui-test--outline-display-p 50))
   (rounded-ui-test--with-single-window
     (with-temp-buffer
@@ -529,6 +529,7 @@ Restore the window layout before restoring the original mode setting."
              (first (point-min))
              (second (pos-bol 2))
              (pos (pos-bol 4))
+             (incoming (rounded-ui--gutter-end window first))
              (ov (make-overlay pos pos))
              (update (symbol-function 'rounded-ui--right-gutter-line))
              (end (symbol-function 'window-end))
@@ -541,23 +542,29 @@ Restore the window layout before restoring the original mode setting."
                    (lambda (&optional w force)
                      (should-not force)
                      (funcall end w force))))
+          (overlay-put (make-overlay incoming incoming) 'before-string
+                       (rounded-ui--margin 'right-margin "!"))
           (rounded-ui--gutter-edges window)
           (should-not rows)
           (set-window-start window second)
           (rounded-ui--gutter-edges window)
-          (should (= (length rows) 1))
-          (should (> (car rows) pos))
+          (should (equal rows (list incoming)))
+          (should (get-text-property incoming 'line-prefix))
           (setq rows nil)
           (set-window-start window first)
           (rounded-ui--gutter-edges window)
-          (should (equal rows (list first)))
+          (should (equal rows (list incoming)))
+          (should-not (get-text-property incoming 'line-prefix))
           ;; Overlay updates do not change the buffer modification tick.
           (dolist (label '("!" "+" nil))
             (setq rows nil)
             (overlay-put ov 'before-string (and label (rounded-ui--margin 'right-margin label)))
             (rounded-ui--gutter-edges window)
             (should (equal rows (list pos)))
-            (should (eq (not label) (not (get-text-property pos 'line-prefix))))))))))
+            (should (eq (not label) (not (get-text-property pos 'line-prefix))))
+            (setq rows nil)
+            (rounded-ui--gutter-edges window)
+            (should-not rows)))))))
 
 (ert-deftest rounded-ui-right-gutter-cache-reuse ()
   "Reuse a sign after scrolling it away, but never across border layouts."
@@ -691,6 +698,30 @@ Restore the window layout before restoring the original mode setting."
         (rounded-ui-test--wait-for-layout)
         (should (get-text-property 1 'line-prefix))
         (should-not (buffer-modified-p))))))
+
+(ert-deftest rounded-ui-right-gutter-delete-shared-line ()
+  "Deleting one of two identical signs leaves the other visible immediately."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "one\ntwo\n")
+      (goto-char 1)
+      (setq-local diff-hl-margin-local-mode t)
+      (set-window-margins nil nil 1)
+      (let ((sign (rounded-ui--margin 'right-margin "!"))
+            (first (make-overlay 1 1)))
+        (overlay-put first 'before-string sign)
+        (overlay-put (make-overlay 5 5) 'before-string sign)
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (let ((prefix (get-text-property 5 'line-prefix)))
+          (should prefix)
+          (delete-overlay first)
+          (delete-region 1 5)
+          (rounded-ui--gutter-edges (selected-window))
+          (should (eq prefix (get-text-property 1 'line-prefix)))
+          (should (= 1 (length rounded-ui--gutter-prefixes))))))))
 
 (ert-deftest rounded-ui-right-gutter-prune-after-edit ()
   "Follow edits outside narrowing and preserve other packages' prefixes."

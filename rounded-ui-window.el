@@ -113,8 +113,8 @@ If unspecified, mix 25% of the default foreground into the background."
 
 (cl-defstruct rounded-ui--margin-state
   "BUFFER owns the extra columns around MARGINS and the gutter ANCHOR.
-Persistent FRINGES belong to the window.  GUTTER-VIEW records the last
-right gutter as (START END TICK MARKERS) for this window."
+Persistent FRINGES belong to the window.  GUTTER-VIEW is the range
+(START . END) needed by this window when sharing a right gutter."
   buffer fringes margins anchor gutter-view)
 
 (defvar rounded-ui--side-margins (make-hash-table :test 'eq :weakness 'key)
@@ -323,36 +323,6 @@ the window's margins."
 (defvar-local rounded-ui--gutter-prefixes nil
   "Pairs of moving buffer positions and the exact gutter prefixes installed.")
 
-(defun rounded-ui--prune-gutter-prefixes (window start end)
-  "Keep prefixes in WINDOW's START to END range or another live view.
-Positions follow edits, and a replacement by another package wins."
-  (when rounded-ui--gutter-prefixes
-    (let (others)
-      (dolist (other (get-buffer-window-list nil nil t))
-        (when-let* (((not (eq other window)))
-                    (saved (rounded-ui--owned-margins other))
-                    (view (rounded-ui--margin-state-gutter-view saved)))
-          (push view others)))
-      (save-restriction
-        (widen)
-        (setq rounded-ui--gutter-prefixes
-              (cl-delete-if
-               (lambda (entry)
-                 (let ((pos (marker-position (car entry)))
-                       (prefix (cdr entry)))
-                   (cond
-                    ((not (eq prefix (get-text-property pos 'line-prefix))) t)
-                    ((or (and (<= start pos) (< pos end))
-                         (cl-some (lambda (view)
-                                    (and (<= (car view) pos) (< pos (cadr view))))
-                                  others))
-                     nil)
-                    (t
-                     (rounded-ui--restore-gutter-prefix
-                      pos (1+ pos) (cdr (get-text-property 0 'rounded-ui-gutter prefix)))
-                     t))))
-               rounded-ui--gutter-prefixes))))))
-
 (defvar-local rounded-ui--gutter-cache nil
   "Recent right gutter prefixes for the current border layout.")
 
@@ -409,25 +379,42 @@ or change line height, including folds that are backed by overlays."
           (min (point-max) (or (window-end window t) end))
         end))))
 
-(defun rounded-ui--gutter-strip (beg end markers)
-  "Reconcile newly exposed lines from BEG to END with MARKERS.
-A line reentering the window can still carry a prefix from an earlier visit."
-  (when (< beg end)
-    (save-excursion
-      (goto-char beg)
-      (while (< (point) end)
-        (rounded-ui--right-gutter-line (point) (gethash (point) markers))
-        (forward-line)))))
+(defun rounded-ui--retire-gutter-prefix (entry markers start end others)
+  "Return non-nil to stop tracking ENTRY, restoring it when no longer used.
+Mark unchanged signs in MARKERS as `kept' to skip them during installation.
+Consult OTHERS only for positions outside the current START to END."
+  (let* ((pos (marker-position (car entry)))
+         (prefix (cdr entry))
+         (marker (gethash pos markers)))
+    (cond
+     ;; An edit or another package replaced our prefix.
+     ((not (eq prefix (get-text-property pos 'line-prefix))) t)
+     ((and marker (eq marker (car (get-text-property 0 'rounded-ui-gutter prefix))))
+      ;; After a deletion several tracked positions can coincide.  Keep
+      ;; the first match and discard duplicate entries without restoring.
+      (puthash pos 'kept markers)
+      nil)
+     ;; Either already kept or about to be replaced.
+     (marker t)
+     ((and (not (and (<= start pos) (< pos end)))
+           (cl-some (lambda (range) (and (<= (car range) pos) (< pos (cdr range))))
+                    others))
+      nil)
+     (t (rounded-ui--right-gutter-line pos nil) t))))
 
 (defun rounded-ui--sync-right-gutter (window saved)
-  "Refresh new lines and changed markers in WINDOW using SAVED's last view."
-  (pcase-let* ((start (max (point-min) (window-start window)))
-               (end (rounded-ui--gutter-end window start))
-               (`(,old-start ,old-end ,tick ,previous)
-                (rounded-ui--margin-state-gutter-view saved))
-               (markers (make-hash-table :test 'eql)))
-    ;; Overlay changes do not advance the buffer tick.  Take one snapshot
-    ;; instead of looking up overlays separately on every visible line.
+  "Reconcile WINDOW's right gutter and save only its range in SAVED."
+  (let* ((start (max (point-min) (window-start window)))
+         (end (rounded-ui--gutter-end window start))
+         (markers (make-hash-table :test 'eql))
+         others)
+    (setf (rounded-ui--margin-state-gutter-view saved) (cons start end))
+    (when rounded-ui--gutter-prefixes
+      (dolist (other (get-buffer-window-list nil nil t))
+        (when-let* (((not (eq other window)))
+                    (state (rounded-ui--owned-margins other))
+                    (range (rounded-ui--margin-state-gutter-view state)))
+          (push range others))))
     (dolist (ov (overlays-in start end))
       (let ((pos (overlay-start ov)))
         (when-let* (((<= start pos)) ((< pos end))
@@ -436,25 +423,18 @@ A line reentering the window can still carry a prefix from an earlier visit."
                     ((not (gethash pos markers))))
           (puthash pos marker markers))))
     (with-silent-modifications
-      (rounded-ui--prune-gutter-prefixes window start end)
-      (if (and tick (= tick (buffer-modified-tick))
-               (< start old-end) (< old-start end))
-          (let ((lo (max start old-start))
-                (hi (min end old-end)))
-            (rounded-ui--gutter-strip start lo markers)
-            (rounded-ui--gutter-strip hi end markers)
-            (maphash (lambda (pos marker)
-                       (when (and (<= lo pos) (< pos hi)
-                                  (not (eq marker (gethash pos previous))))
-                         (rounded-ui--right-gutter-line pos marker)))
-                     markers)
-            (maphash (lambda (pos _)
-                       (when (and (<= lo pos) (< pos hi) (not (gethash pos markers)))
-                         (rounded-ui--right-gutter-line pos nil)))
-                     previous))
-        (rounded-ui--gutter-strip start end markers)))
-    (setf (rounded-ui--margin-state-gutter-view saved)
-          (list start end (buffer-modified-tick) markers))))
+      (when rounded-ui--gutter-prefixes
+        (save-restriction
+          (widen)
+          (setq rounded-ui--gutter-prefixes
+                (cl-delete-if (lambda (entry)
+                                (rounded-ui--retire-gutter-prefix
+                                 entry markers start end others))
+                              rounded-ui--gutter-prefixes))))
+      (maphash (lambda (pos marker)
+                 (unless (eq marker 'kept)
+                   (rounded-ui--right-gutter-line pos marker)))
+               markers))))
 
 (defun rounded-ui--gutter-edges (window)
   "Keep gutter markers inside the outer borders of WINDOW."

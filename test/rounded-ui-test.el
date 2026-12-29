@@ -714,6 +714,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
 
     (let ((margins (window-margins window))
           (fringes (window-fringes window))
+          (body (window-body-width window t))
           (size (rounded-ui--size frame)))
       (rounded-ui-mode 1)
       (redisplay t)
@@ -724,7 +725,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (redisplay t)
           (let ((edge (min (frame-char-width frame) (1+ rounded-ui-child-radius))))
             (should (= (frame-text-height frame) (+ (cdr size) (* 2 edge))))
-            (should (= (car size) (frame-text-width frame)))
+            (should (= body (window-body-width window t)))
             (should (equal origin (frame-position frame))))))
       (should (equal (buffer-string) "First\nSecond\nThird"))
       (should (gethash window rounded-ui--windows))
@@ -736,23 +737,24 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (should (equal margins (window-margins window)))
       (should (equal fringes (window-fringes window))))))
 
-(ert-deftest rounded-ui-popup-company-box-without-scrollbar ()
-  "Keep the outline when company-box resets the candidate margins."
+(ert-deftest rounded-ui-popup-reset-margins ()
+  "Keep the outline when a popup clears both candidate margins."
   (skip-unless (rounded-ui-test--svg-display-p))
   (rounded-ui-test--with-popup (frame main 30 3 (left-fringe . 0) (right-fringe . 0)
                                  (vertical-scroll-bars . nil))
     (setq-local mode-line-format nil truncate-lines t)
     (insert "elsp\nelsewhere\nelsrdmecollapse")
     (set-window-buffer main (current-buffer))
-    (cl-letf (((symbol-function 'company-box--prevent-changes)
-               (lambda () (set-window-margins nil 0 0))))
-      (add-hook 'window-configuration-change-hook #'company-box--prevent-changes t t)
-      (rounded-ui-mode 1)
-      (rounded-ui-test--wait-for-layout)
-      (should (equal (window-fringes main) '(1 1 nil nil)))
-      (should (> (window-header-line-height main) 0))
-      (should (> (window-mode-line-height main) 0))
-      (should (equal (window-margins main) '(nil . nil))))))
+    (rounded-ui-mode 1)
+    (rounded-ui-test--wait-for-layout)
+    (should (equal (window-margins main) '(1 . 1)))
+    (set-window-margins main 0 0)
+    (rounded-ui--sync)
+    (rounded-ui-test--wait-for-layout)
+    (should (equal (window-fringes main) '(1 1 nil nil)))
+    (should (> (window-header-line-height main) 0))
+    (should (> (window-mode-line-height main) 0))
+    (should (equal (window-margins main) '(nil . nil)))))
 
 (ert-deftest rounded-ui-popup-narrow-side ()
   "Share the outline with a two-column scrollbar on either side."
@@ -834,7 +836,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (should-not (rounded-ui--popup-window frame)))))
 
 (ert-deftest rounded-ui-popup-wrap-after-margins ()
-  "Keep text visible when adding margins creates another display line."
+  "Keep a fitted line on one row after adding margins."
   (skip-unless (rounded-ui-test--svg-display-p))
   (rounded-ui-test--with-popup (frame window 30 3)
     (setq-local mode-line-format nil truncate-lines nil)
@@ -846,6 +848,8 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (set-frame-height frame height nil t)
       (rounded-ui-mode 1)
       (rounded-ui-test--wait-for-layout)
+      (should (= (cadr (pos-visible-in-window-p (point-min) window t))
+                 (cadr (pos-visible-in-window-p (1- (point-max)) window t))))
       (should (pcase (pos-visible-in-window-p (1- (point-max)) window t)
                 (`(,_ ,_) t)))
       (rounded-ui-mode -1)
@@ -1166,10 +1170,34 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
   (rounded-ui-test--with-popup (frame window 30 4)
     (set-window-buffer window (current-buffer))
     (set-window-margins window 3 0)
-    (rounded-ui-mode 1)
+    (let ((body (window-body-width window t)))
+      (rounded-ui-mode 1)
+      (should (= body (window-body-width window t))))
     (should (equal (window-margins window) '(3 . 1)))
     (rounded-ui-mode -1)
     (should (equal (window-margins window) '(3 . nil)))))
+
+(ert-deftest rounded-ui-popup-owner-width ()
+  "Use the latest owner width and respect the parent's right edge."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 4)
+    (set-window-buffer window (current-buffer))
+    (let ((width (frame-text-width frame))
+          (column (frame-char-width frame)))
+      (set-frame-position frame (- (frame-pixel-width (frame-parent frame))
+                                   (frame-pixel-width frame)) 0)
+      (rounded-ui-mode 1)
+      (should (= width (frame-text-width frame)))
+      (set-frame-position frame 0 0)
+      (set-frame-width frame (+ width column) nil t)
+      (rounded-ui--sync)
+      (rounded-ui--sync)
+      (should (= (+ width (* 3 column)) (frame-text-width frame)))
+      (rounded-ui-mode -1)
+      (should (= (+ width column) (frame-text-width frame)))
+      (let ((rounded-ui-grow-child-frames nil))
+        (rounded-ui-mode 1)
+        (should (= (+ width column) (frame-text-width frame)))))))
 
 (ert-deftest rounded-ui-popup-margin-changes ()
   "Keep later popup margins and release only columns reserved by the mode."
@@ -1196,7 +1224,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (should (equal (window-margins window) '(5 . nil)))))
 
 (ert-deftest rounded-ui-preserves-popup-fringes ()
-  "Preserve popup width, fringe widths and the existing fringe marker."
+  "Preserve body width, fringe widths and the existing fringe marker."
   (skip-unless (rounded-ui-test--svg-display-p))
 
   (rounded-ui-test--with-popup (frame window 30 4)
@@ -1210,7 +1238,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (redisplay t)
 
     (let ((original (window-fringes window))
-          (width (frame-pixel-width frame)))
+          (width (window-body-width window t)))
       (rounded-ui-mode 1)
       (redisplay t)
 
@@ -1219,7 +1247,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (should (nth 3 (window-fringes window)))
       (should (equal (get-char-property 1 'display window)
                      '(right-fringe right-triangle highlight)))
-      (should (= (frame-pixel-width frame) width))
+      (should (= (window-body-width window t) width))
 
       (rounded-ui-mode -1)
       (should (equal original (window-fringes window))))))

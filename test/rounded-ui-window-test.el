@@ -423,7 +423,6 @@ Restore the window layout before restoring the original mode setting."
           (set-window-fringes nil 6 8 t t)
           (rounded-ui-window-mode 1)
           (should (equal (window-margins) '(1 . 1)))
-          ;; Like diff-hl-margin-mode, reset the same window and buffer.
           (setq-local left-margin-width (or (car margins) 0)
                       right-margin-width (or (cdr margins) 0))
           (set-window-buffer nil (current-buffer))
@@ -435,29 +434,68 @@ Restore the window layout before restoring the original mode setting."
           (should (equal (window-margins) margins))
           (should (equal (window-fringes) '(6 8 t t))))))))
 
-(ert-deftest rounded-ui-window-git-gutter-margin ()
-  "Keep a one-column Git gutter even when it reuses our left margin."
+(ert-deftest rounded-ui-window-reused-gutter-margin ()
+  "Keep a sign's column when its owner requests the existing widths."
   (skip-unless (rounded-ui-test--outline-display-p 50))
   (rounded-ui-test--with-single-window
-    ;; git-gutter changes only the left width, copying the current right one.
-    (cl-letf (((symbol-function 'git-gutter:set-window-margin)
-               (lambda (width)
-                 (set-window-margins nil width (cdr (window-margins))))))
+    (dolist (right '(nil t))
       (dolist (wait '(nil t))
         (with-temp-buffer
           (switch-to-buffer (current-buffer))
-          (setq-local git-gutter-mode t)
+          (insert "line\n")
           (set-window-fringes nil 6 8 t t)
           (rounded-ui-window-mode 1)
+          (rounded-ui-test--wait-for-layout)
           (should (equal (window-margins) '(1 . 1)))
-          (funcall (symbol-function 'git-gutter:set-window-margin) 1)
+          (overlay-put (make-overlay 1 1) 'before-string
+                       (rounded-ui--margin (if right 'right-margin 'left-margin) "!"))
+          (set-window-margins nil 1 1)
           (when wait
-            (rounded-ui-test--wait-for-layout)
+            (rounded-ui-test--wait-for-layout
+             (lambda () (not (equal (window-margins) '(1 . 1)))))
             (should line-prefix)
-            (should (equal (window-margins) '(2 . 1))))
+            (should (equal (window-margins) (if right '(1 . 2) '(2 . 1)))))
           (rounded-ui-window-mode -1)
-          (should (equal (window-margins) '(1 . nil)))
+          (should (equal (window-margins) (if right '(nil . 1) '(1 . nil))))
           (should (equal (window-fringes) '(6 8 t t))))))))
+
+(ert-deftest rounded-ui-window-ignore-incompatible-signs ()
+  "Leave a margin alone until a one-column sign appears at line start."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "line\n")
+      (set-window-margins nil 1 nil)
+      (let ((marker (make-overlay 2 2)))
+        (overlay-put marker 'before-string (rounded-ui--margin 'left-margin "!"))
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (should (equal (window-margins) '(1 . nil)))
+        (move-overlay marker 1 1)
+        (overlay-put marker 'before-string (rounded-ui--margin 'left-margin "!!"))
+        (rounded-ui-test--wait-for-layout)
+        (should (equal (window-margins) '(1 . nil)))
+        (overlay-put marker 'before-string (rounded-ui--margin 'left-margin "!"))
+        (should (rounded-ui-test--wait-for-layout
+                 (lambda () (equal (window-margins) '(2 . 1)))))))))
+
+(ert-deftest rounded-ui-window-gutter-sharing-disabled ()
+  "Leave a signed margin alone when sharing is disabled."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "line\n")
+      (setq-local rounded-ui-window-gutter-modes nil)
+      (overlay-put (make-overlay 1 1) 'before-string (rounded-ui--margin 'left-margin "!"))
+      (set-window-margins nil 1 nil)
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (should (equal (window-margins) '(1 . nil)))
+      (should-not line-prefix)
+      (rounded-ui-window-mode -1)
+      (should (equal (window-margins) '(1 . nil))))))
 
 (ert-deftest rounded-ui-window-gutter-markers ()
   "Show a live gutter between the outer rule and the text in both splits."
@@ -469,7 +507,6 @@ Restore the window layout before restoring the original mode setting."
         (dotimes (n 80) (insert (format "line %d\n" n)))
         (goto-char (point-min))
         (set-buffer-modified-p nil)
-        (setq-local diff-hl-margin-local-mode t)
         (let* ((area (if right 'right-margin 'left-margin))
                (marker (make-overlay 1 1))
                (margins (if right '(nil . 1) '(1 . nil))))
@@ -519,7 +556,8 @@ Restore the window layout before restoring the original mode setting."
       (switch-to-buffer (current-buffer))
       (dotimes (i (* 3 (frame-height))) (insert (format "line %d\n" i)))
       (goto-char (point-min))
-      (setq-local diff-hl-margin-local-mode t)
+      (setq-local rounded-ui-test--gutter-mode t
+                  rounded-ui-window-gutter-modes '(rounded-ui-test--gutter-mode))
       (set-window-margins nil nil 1)
       (rounded-ui-window-mode 1)
       (rounded-ui-test--wait-for-layout)
@@ -572,7 +610,6 @@ Restore the window layout before restoring the original mode setting."
       (switch-to-buffer (current-buffer))
       (dotimes (_ (* 4 (frame-height))) (insert "line\n"))
       (goto-char 1)
-      (setq-local diff-hl-margin-local-mode t)
       (set-window-margins nil nil 1)
       (let ((sign (rounded-ui--margin 'right-margin "!"))
             (far (pos-bol (* 2 (frame-height)))))
@@ -603,7 +640,8 @@ Restore the window layout before restoring the original mode setting."
       (switch-to-buffer (current-buffer))
       (insert "one\ntwo\n")
       (goto-char 1)
-      (setq-local diff-hl-margin-local-mode t)
+      (setq-local rounded-ui-test--gutter-mode t
+                  rounded-ui-window-gutter-modes '(rounded-ui-test--gutter-mode))
       (set-window-margins nil nil 1)
       (rounded-ui-window-mode 1)
       (rounded-ui-test--wait-for-layout)
@@ -648,7 +686,6 @@ Restore the window layout before restoring the original mode setting."
                      (rounded-ui--margin 'right-margin "!"))
         (forward-line))
       (goto-char 1)
-      (setq-local diff-hl-margin-local-mode t)
       (set-window-margins nil nil 1)
       (rounded-ui-window-mode 1)
       (rounded-ui-test--wait-for-layout)
@@ -674,7 +711,6 @@ Restore the window layout before restoring the original mode setting."
       (dotimes (_ (* 4 (frame-height))) (insert "line\n"))
       (goto-char 1)
       (set-buffer-modified-p nil)
-      (setq-local diff-hl-margin-local-mode t)
       (set-window-margins nil nil 1)
       (overlay-put (make-overlay 1 1) 'before-string
                    (rounded-ui--margin 'right-margin "!"))
@@ -705,7 +741,6 @@ Restore the window layout before restoring the original mode setting."
       (switch-to-buffer (current-buffer))
       (insert "one\ntwo\n")
       (goto-char 1)
-      (setq-local diff-hl-margin-local-mode t)
       (set-window-margins nil nil 1)
       (let ((sign (rounded-ui--margin 'right-margin "!"))
             (first (make-overlay 1 1)))
@@ -729,7 +764,8 @@ Restore the window layout before restoring the original mode setting."
       (switch-to-buffer (current-buffer))
       (dotimes (_ (* 4 (frame-height))) (insert "line\n"))
       (goto-char 1)
-      (setq-local diff-hl-margin-local-mode t)
+      (setq-local rounded-ui-test--gutter-mode t
+                  rounded-ui-window-gutter-modes '(rounded-ui-test--gutter-mode))
       (set-window-margins nil nil 1)
       (rounded-ui-window-mode 1)
       (rounded-ui-test--wait-for-layout)
@@ -762,7 +798,8 @@ Restore the window layout before restoring the original mode setting."
       (switch-to-buffer (current-buffer))
       (dotimes (i (* 3 (frame-height))) (insert (format "line %d\n" i)))
       (goto-char (point-min))
-      (setq-local diff-hl-margin-local-mode t)
+      (setq-local rounded-ui-test--gutter-mode t
+                  rounded-ui-window-gutter-modes '(rounded-ui-test--gutter-mode))
       (set-window-margins nil nil 1)
       (let* ((pos (pos-bol (* 2 (frame-height))))
              (fold (make-overlay (pos-bol 2) pos))

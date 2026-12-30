@@ -180,11 +180,14 @@ reserves one column on each side and places the fringes inside the
 borders so truncation arrows stay visible. Disabling the mode releases
 those columns and restores the original fringe placement.
 
-If a window already uses a margin, the mode leaves it alone and skips
-both vertical borders. The top and bottom decorations remain. This
-keeps change markers visible with `git-gutter-mode` or
-`diff-hl-margin-mode`. Markers in the fringe can coexist with the
-vertical borders.
+If either margin is in use, the mode skips both vertical borders and
+keeps the top and bottom decorations. Markers in the fringe can coexist
+with the vertical borders.
+
+Rounded UI checks the margin widths at layout time. If another package
+reuses the same one-column margins on both sides between redisplays,
+the change is invisible to Rounded UI. For example, let `git-gutter-mode`
+display its signs before enabling `rounded-ui-window-mode`.
 
 The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
 only when that is also empty. In Org buffers, the sides follow the

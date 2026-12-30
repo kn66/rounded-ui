@@ -156,21 +156,14 @@ Pass ARGS through to SPLIT."
           (fringes (rounded-ui--margin-state-fringes saved)))
       (when owned
         (pcase-let ((`(,left . ,right) (window-margins window)))
-          (when (or (eq left 1) (eq right 1))
+          ;; A single margin replaces the pair reserved for the borders.
+          (when (and left right (or (eq left 1) (eq right 1)))
             (set-window-margins window (unless (eq left 1) left)
                                 (unless (eq right 1) right)))))
       (pcase-let ((`(,left ,right ,outside ,persistent) fringes))
         (when (and outside (or owned persistent)
                    (equal (window-fringes window) (list left right nil persistent)))
           (apply #'set-window-fringes window fringes))))))
-
-(defun rounded-ui--yield-margins (window &rest _)
-  "Release both border columns when a caller changes one in WINDOW.
-The caller may reuse the same width again before the next redisplay."
-  (when-let* ((target (or window (selected-window)))
-              (saved (rounded-ui--owned-margins target))
-              ((not (equal (window-margins target) '(1 . 1)))))
-    (rounded-ui--release-margins target saved)))
 
 (defun rounded-ui--reserve-margins (window)
   "Use one empty column at each outer edge of WINDOW for vertical rules."

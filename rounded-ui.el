@@ -958,12 +958,10 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
       (progn
         (advice-add 'set-window-buffer :around #'rounded-ui--keep-margins)
         (advice-add 'split-window :around #'rounded-ui--inherit-margins)
-        (advice-add 'set-window-margins :after #'rounded-ui--yield-margins)
         (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
         (rounded-ui--inline-sync))
     (advice-remove 'set-window-buffer #'rounded-ui--keep-margins)
     (advice-remove 'split-window #'rounded-ui--inherit-margins)
-    (advice-remove 'set-window-margins #'rounded-ui--yield-margins)
     (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
     (rounded-ui--inline-clear)))
 

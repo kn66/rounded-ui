@@ -432,21 +432,22 @@ Restore the window layout before restoring the original mode setting."
           (should (equal (window-margins) margins))
           (should (equal (window-fringes) '(6 8 t t))))))))
 
-(ert-deftest rounded-ui-window-margin-reused-before-redisplay ()
-  "Keep a margin cleared and reclaimed between two redisplays."
+(ert-deftest rounded-ui-window-single-margin-replaces-borders ()
+  "Keep a single margin explicitly set while both borders are visible."
   (skip-unless (rounded-ui-test--outline-display-p 50))
   (rounded-ui-test--with-single-window
-    (with-temp-buffer
-      (switch-to-buffer (current-buffer))
-      (rounded-ui-window-mode 1)
-      (should (equal (window-margins) '(1 . 1)))
-      (set-window-margins nil 0 (cdr (window-margins)))
-      (set-window-margins nil 1 (cdr (window-margins)))
-      (rounded-ui-test--wait-for-layout)
-      (should-not line-prefix)
-      (should (equal (window-margins) '(1 . nil)))
-      (rounded-ui-window-mode -1)
-      (should (equal (window-margins) '(1 . nil))))))
+    (dolist (margins '((1 . nil) (nil . 1)))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (rounded-ui-window-mode 1)
+        (should (equal (window-margins) '(1 . 1)))
+        (set-window-margins nil (car margins) (cdr margins))
+        (should (equal (window-margins) margins))
+        (rounded-ui-test--wait-for-layout)
+        (should-not line-prefix)
+        (should (equal (window-margins) margins))
+        (rounded-ui-window-mode -1)
+        (should (equal (window-margins) margins))))))
 
 (ert-deftest rounded-ui-window-signed-margin ()
   "Leave a one-column margin and its sign untouched on either side."

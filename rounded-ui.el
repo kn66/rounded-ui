@@ -987,6 +987,10 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
      (rounded-ui--check-inline-layout 90 pre-redisplay-functions)
      (rounded-ui--inline-sync 90 window-state-change-hook)
      (rounded-ui--theme-changed 90 enable-theme-functions disable-theme-functions)))
+  (dolist (fn '(scroll-up scroll-down))
+    (if rounded-ui-window-mode
+        (advice-add fn :around #'rounded-ui--scroll)
+      (advice-remove fn #'rounded-ui--scroll)))
   (if rounded-ui-window-mode
       (progn
         (advice-add 'set-window-buffer :around #'rounded-ui--keep-margins)

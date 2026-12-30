@@ -66,6 +66,14 @@ Restore the window layout before restoring the original mode setting."
     (should (equal rounded "80%%"))
     (should (get-text-property 3 'face rounded))))
 
+(ert-deftest rounded-ui-capsule-adjacent-percents ()
+  "Keep each percent's own properties when escaping adjacent percents."
+  (let ((first (propertize "%" 'face 'bold))
+        (second (propertize "%" 'help-echo "Details")))
+    (should (equal-including-properties
+             (rounded-ui--capsule-text (concat first second "残り" first))
+             (concat first first second second "残り" first first)))))
+
 (ert-deftest rounded-ui-inline-full-cache ()
   "Reuse both edges and caps at capacity, clearing only for new images."
   (skip-unless (rounded-ui-test--outline-display-p))
@@ -1056,7 +1064,7 @@ Return the faces of the two rules."
         (define-key map [mode-line mouse-1] #'ignore)
         (setq-local mode-line-format original)
         (rounded-ui-window-mode 1)
-        (dolist (name '("first.txt" "second.txt"))
+        (dolist (name '("first.txt" "second%b.txt" "%進捗%%80%" "third.txt"))
           (rename-buffer name t)
           (force-mode-line-update)
           (rounded-ui-test--wait-for-layout)
@@ -1080,6 +1088,73 @@ Return the faces of the two rules."
           (rounded-ui-window-mode 1)
           (rounded-ui-test--wait-for-layout)
           (should-not (window-parameter nil 'mode-line-format)))))))
+
+(ert-deftest rounded-ui-mode-line-live-properties ()
+  "Refresh help text even when consecutive evaluations have identical labels."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format
+                  '((:eval (propertize "Status" 'help-echo (buffer-name)))))
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (let ((format (window-parameter nil 'mode-line-format)))
+        (dolist (name '("first" "first" "second"))
+          (rename-buffer name t)
+          (let* ((text (format-mode-line format t))
+                 (index (string-match "Status" text)))
+            (should index)
+            (should (equal (get-text-property index 'help-echo text)
+                           (buffer-name)))))))))
+
+(ert-deftest rounded-ui-mode-line-scroll-fields ()
+  "Keep live fields and their properties on both sides of literal percents."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (dotimes (_ 200) (insert "Line\n"))
+      (goto-char (point-min))
+      (setq-local mode-line-format
+                  (list "Left" (propertize "%%%%" 'help-echo "Percent")
+                        (propertize "Right" 'help-echo "Tail")
+                        '(:eval (format " start=%d" (window-start)))))
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (let ((start (window-start)))
+        (dolist (command '(scroll-up scroll-down))
+          (funcall command 1)
+          (redisplay t)
+          (let* ((text (format-mode-line (window-parameter nil 'mode-line-format) t))
+                 (index (string-search "%%Right" text)))
+            (should (eq (> (window-start) start) (eq command 'scroll-up)))
+            (should (string-search (format "Left%%%%Right start=%d" (window-start)) text))
+            (should (equal (get-text-property index 'help-echo text) "Percent"))
+            (should (equal (get-text-property (+ index 2) 'help-echo text) "Tail"))))
+        (should (= start (window-start)))))))
+
+(ert-deftest rounded-ui-mode-line-changing-alignment ()
+  "Reconsider the caps when a package moves its spacer in place."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((target (list 20))
+             (spacer (propertize " " 'display (list 'space :align-to target)))
+             (rounded-ui-mode-line-radius 8))
+        (setq-local mode-line-format (list "" spacer "ABC"))
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (let* ((format (window-parameter nil 'mode-line-format))
+               (tail (string-pixel-width (propertize "ABC" 'face 'mode-line-active)))
+               (tight (- (window-pixel-width) (window-right-divider-width) tail 4)))
+          (dolist (x (list 20 20 tight 20))
+            (setcar target x)
+            (let ((line (format-mode-line format t)))
+              (should (string-search "ABC" line))
+              (should (eq (eq (car-safe (get-text-property 0 'display line)) 'image)
+                          (= x 20))))))))))
 
 (defun rounded-ui-test--mode-line-tail (window)
   "Return the last visible non-space character on WINDOW's mode line."

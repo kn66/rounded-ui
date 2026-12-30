@@ -103,6 +103,12 @@ If unspecified, mix 25% of the default foreground into the background."
 (defvar rounded-ui--inline-cache (make-hash-table :test 'equal)
   "Recent SVG edges, shared across splits and tab changes.")
 
+(defvar rounded-ui--scroll-window nil
+  "Window whose current mode line Emacs is measuring before a scroll.")
+
+(defvar rounded-ui--last-fit nil
+  "Last (GAP TEXT RESULT) for repeated mode line evaluations in one redisplay.")
+
 (cl-defstruct rounded-ui--margin-state
   "BUFFER owns the reserved columns.  Persistent FRINGES belong to the window.
 WIDTHS holds the installed (LEFT . RIGHT) pair.  ANCHOR keeps
@@ -429,6 +435,7 @@ after the prefix fills both columns."
 
 (defun rounded-ui--check-inline-layout (window)
   "Request layout when WINDOW's line formats or prefix ownership changes."
+  (setq rounded-ui--last-fit nil rounded-ui--scroll-window nil)
   (let* ((entry (gethash (current-buffer) rounded-ui--inline-prefixes))
          (owned (and entry (eq line-prefix (nth 1 entry))))
          (formats (gethash window rounded-ui--line-formats)))
@@ -481,12 +488,26 @@ SELECTED is non-nil for the frame's selected window."
             (rounded-ui--svg-color (face-background face frame 'default) frame)
             border standard param face))))
 
-(defun rounded-ui--capsule-text (text &optional face)
-  "Escape percents in formatted TEXT for redisplay, applying FACE if given."
+(defun rounded-ui--capsule-text (text &optional face pieces)
+  "Escape percents in TEXT and apply FACE.
+With PIECES, let the mode line display the substrings directly instead
+of copying their text properties again into a single string."
   (when face
     (add-face-text-property 0 (length text) face nil text))
-  ;; Emacs interprets percent escapes again in an :eval result.
-  (replace-regexp-in-string "%" "\\&\\&" text t))
+  (let ((start 0) (percent (string-search "%" text)) parts)
+    (while percent
+      (when (< start percent)
+        (push (substring text start percent) parts))
+      (let ((mark (substring text percent (1+ percent))))
+        (push (concat mark mark) parts))
+      (setq start (1+ percent)
+            percent (string-search "%" text start)))
+    (if (null parts)
+        text
+      (when (< start (length text))
+        (push (substring text start) parts))
+      (setq parts (nreverse parts))
+      (if pieces parts (apply #'concat parts)))))
 
 (defun rounded-ui--inset-alignments (text radius)
   "Move window-relative alignment targets in TEXT inward by RADIUS pixels."
@@ -520,12 +541,67 @@ Return non-nil if any display property changed."
               (setq i next))))))
     changed))
 
+(defun rounded-ui--display-snapshot (spec)
+  "Copy a literal display SPEC, or return nil if its width could change."
+  (pcase spec
+    ((or `(space :align-to (,(pred numberp)))
+         `(space :align-to ,(pred numberp))
+         `((space :relative-width ,(pred numberp)))
+         `(raise ,(pred numberp)))
+     (copy-tree spec))
+    ;; Doom's bar embeds a bitmap.  File-backed images can change on disk.
+    (`(image :type pbm :data ,(and data (pred stringp))
+             :scale ,(and scale (pred numberp))
+             :foreground ,(and color (pred stringp))
+             :ascent center :transform-smoothing t)
+     `(image :type pbm :data ,(copy-sequence data)
+             :scale ,scale :foreground ,(copy-sequence color)
+             :ascent center :transform-smoothing t))))
+
+(defun rounded-ui--fit-key (text)
+  "Freeze literal display specs in freshly formatted TEXT for reuse.
+Return nil if any display may change independently of the text."
+  (let ((key text)
+        (i 0))
+    (while (and key (setq i (text-property-not-all i (length text) 'display nil text)))
+      (if-let* ((spec (rounded-ui--display-snapshot (get-text-property i 'display text))))
+          (let ((end (next-single-property-change i 'display text (length text))))
+            (put-text-property i end 'display spec key)
+            (setq i end))
+        (setq key nil)))
+    key))
+
+(defun rounded-ui--scroll (fn &rest args)
+  "Let Emacs measure the live fields directly while FN prepares to scroll."
+  (let ((rounded-ui--scroll-window (selected-window)))
+    (apply fn args)))
+
 (defun rounded-ui--fit-mode-line (base face width radius columns caps gap)
-  "Fit the mode line between CAPS with GAP in WIDTH pixels.
-Use BASE and FACE for the text and reserve RADIUS pixels on each side.
+  "Format the live mode line with BASE and reuse its fit within one redisplay.
+Each capsule has its own GAP identifying FACE, WIDTH, RADIUS, COLUMNS and CAPS."
+  (let ((last rounded-ui--last-fit))
+    ;; A scroll measures the current line before moving point.  Evaluate
+    ;; the fields once, without converting them to a string and back.
+    ;; The pre-redisplay hook always clears this shortcut before painting.
+    (if (and (eq rounded-ui--scroll-window (selected-window))
+             (eq gap (car last)) (consp (nth 2 last)))
+        (progn
+          (setq rounded-ui--scroll-window nil)
+          (list (car caps) (list :propertize mode-line-format 'face face) gap (cdr caps)))
+      (let ((text (format-mode-line mode-line-format base)))
+        (if (and (eq gap (car last)) (equal-including-properties text (cadr last)))
+            (nth 2 last)
+          (let* ((key (rounded-ui--fit-key text))
+                 (result (rounded-ui--fit-text (if key (copy-sequence text) text)
+                                               face width radius columns caps gap)))
+            (setq rounded-ui--last-fit (and key (list gap key result)))
+            result))))))
+
+(defun rounded-ui--fit-text (text face width radius columns caps gap)
+  "Fit TEXT between CAPS with GAP in WIDTH pixels.
+Modify TEXT in place, applying FACE and reserving RADIUS pixels on each side.
 Use the COLUMNS limit only for lines wider than the entire window."
-  (let* ((text (format-mode-line mode-line-format base))
-         (available (- width (* 2 radius)))
+  (let* ((available (- width (* 2 radius)))
          (pixels (string-pixel-width text))
          (overflow (and (> pixels available)
                         (or (not (rounded-ui--compact-padding text))
@@ -534,7 +610,7 @@ Use the COLUMNS limit only for lines wider than the entire window."
         ;; The text fits only without corners.  Avoid evaluating fields twice.
         (rounded-ui--capsule-text text)
       (rounded-ui--inset-alignments text radius)
-      (let ((label (rounded-ui--capsule-text text face)))
+      (let ((label (rounded-ui--capsule-text text face t)))
         (list (car caps) (if overflow (list (- columns) label) label)
               gap (cdr caps))))))
 
@@ -739,6 +815,7 @@ With REFRESH-COLORS, reapply gap colors after a theme change."
 
 (defun rounded-ui--inline-clear ()
   "Release only settings still owned by the inline renderer."
+  (setq rounded-ui--last-fit nil rounded-ui--scroll-window nil)
   (maphash (lambda (window entries)
              (when (windowp window)
                (pcase-dolist (`(,param ,_ ,format) entries)

@@ -46,6 +46,19 @@
           (should (eq visible tab-bar-mode)))
       (rounded-ui-mode (if enabled 1 -1)))))
 
+(ert-deftest rounded-ui-inactive-tab-color-on-demand ()
+  "Resolve the inactive color once only when an inactive tab is present."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let ((active '((current-tab menu-item "Edit")))
+        (calls 0))
+    (cl-letf (((symbol-function 'rounded-ui--inactive-tab-fill)
+               (lambda (_bar _active) (cl-incf calls) "#123456")))
+      (rounded-ui--format-tab active)
+      (should (zerop calls))
+      (rounded-ui--format-tab
+       (append active '((tab-2 menu-item "Help") (tab-3 menu-item "Mail"))))
+      (should (= calls 1)))))
+
 (ert-deftest rounded-ui-rounded-tabs ()
   "Round both tab states without changing their commands or close buttons."
   (let ((enabled rounded-ui-mode)
@@ -317,6 +330,25 @@
     (should (equal (car (get-text-property 1 'display row))
                    '(margin right-margin)))))
 
+(ert-deftest rounded-ui-auto-sized-candidates-skip-measurement ()
+  "Leave the overlay untouched when rows need neither trimming nor padding."
+  (with-temp-buffer
+    (let ((resize-mini-windows t)
+          (overlay (make-overlay 1 1))
+          (text (concat (propertize " " 'cursor t) "\nFirst\nSecond")))
+      (overlay-put overlay 'before-string text)
+      (cl-letf (((symbol-function 'window-text-pixel-size)
+                 (lambda (&rest _) (ert-fail "Unexpected measurement")))
+                ((symbol-function 'overlay-put)
+                 (lambda (&rest _) (ert-fail "Unexpected overlay edit"))))
+        (pcase-let ((`(,rows . ,gap)
+                     (rounded-ui--fit-candidates
+                      (selected-window) overlay 'before-string "|" "-")))
+          (should-not gap)
+          (should (equal rows " \n|First\n|Second\n"))
+          (should (get-text-property 0 'cursor rows))
+          (should (equal (get-text-property 0 'wrap-prefix rows) "|")))))))
+
 (ert-deftest rounded-ui-completion-rows ()
   "Frame completion rows and restore the original overlay string."
   (skip-unless (rounded-ui-test--svg-display-p))
@@ -398,6 +430,17 @@
           (should (= during 4))
           after)
       (rounded-ui-mode -1))))
+
+(ert-deftest rounded-ui-inactive-icomplete-skips-svg-check ()
+  "Leave SVG support unchecked when vertical completion is inactive."
+  (with-temp-buffer
+    (let ((icomplete-vertical-mode nil)
+          (rounded-ui--windows (make-hash-table)))
+      (setq-local icomplete-prospects-height 12)
+      (puthash (active-minibuffer-window) (make-rounded-ui--state) rounded-ui--windows)
+      (cl-letf (((symbol-function 'rounded-ui--svg-supported-p)
+                 (lambda () (ert-fail "Unexpected SVG check"))))
+        (rounded-ui--reserve-rows)))))
 
 (ert-deftest rounded-ui-restores-prospects-height ()
   "Restore the local Icomplete candidate limit when disabling the mode."
@@ -581,6 +624,136 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
        (rounded-ui-mode -1)
        (delete-frame ,frame))))
 
+(ert-deftest rounded-ui-sync-once-across-frames ()
+  "Run each global layout once when parent and child change together."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 5)
+    (set-window-buffer window (current-buffer))
+    (let ((enabled rounded-ui-window-mode)
+          (popups 0)
+          (outlines 0))
+      (unwind-protect
+          (progn
+            (rounded-ui-window-mode 1)
+            (rounded-ui-mode 1)
+            (rounded-ui-test--wait-for-layout)
+            (cl-letf (((symbol-function 'rounded-ui--sync)
+                       (lambda (&rest _) (cl-incf popups)))
+                      ((symbol-function 'rounded-ui--inline-sync)
+                       (lambda (&rest _) (cl-incf outlines))))
+              (set-frame-window-state-change (frame-parent frame) t)
+              (set-frame-window-state-change frame t)
+              (redisplay t))
+            (should (= popups 1))
+            (should (= outlines 1)))
+        (rounded-ui-window-mode (if enabled 1 -1))))))
+
+(ert-deftest rounded-ui-selected-popup-checked-once ()
+  "Check a selected popup once and still notice a stale peer."
+  (save-window-excursion
+    (let* ((window (selected-window))
+           (peer (split-window window))
+           (rounded-ui--windows (make-hash-table :test 'eq))
+           (state (make-rounded-ui--state :key (make-rounded-ui--redraw-key)))
+           checked synced)
+      (puthash window state rounded-ui--windows)
+      (cl-letf (((symbol-function 'rounded-ui--popup-target)
+                 (lambda (_) (list window)))
+                ((symbol-function 'rounded-ui--popup-current-p)
+                 (lambda (w _) (push w checked) (eq w window)))
+                ((symbol-function 'rounded-ui--sync)
+                 (lambda () (setq synced t))))
+        (rounded-ui--pre-redisplay window)
+        (should (equal checked (list window)))
+        (should-not synced)
+        (puthash peer state rounded-ui--windows)
+        (rounded-ui--pre-redisplay window)
+        (should synced)))))
+
+(ert-deftest rounded-ui-restore-unchanged-frame ()
+  "Skip size and position queries when no geometry needs restoring."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame _window 30 4)
+    (cl-letf (((symbol-function 'rounded-ui--size)
+               (lambda (_) (ert-fail "Unexpected size query")))
+              ((symbol-function 'frame-position)
+               (lambda (&rest _) (ert-fail "Unexpected position query"))))
+      (rounded-ui--restore-frame frame (make-rounded-ui--state)))))
+
+(ert-deftest rounded-ui-fixed-footer-size-check ()
+  "Compare frame sizes only for a non-wrapping popup with a saved size."
+  (let ((state (make-rounded-ui--state))
+        (truncate-lines t)
+        (calls 0))
+    (cl-letf (((symbol-function 'rounded-ui--size)
+               (lambda (_) (cl-incf calls) '(200 . 80))))
+      (should (rounded-ui--fixed-footer-p nil state))
+      (should (zerop calls))
+      (setf (rounded-ui--state-expanded state) '(200 . 80))
+      (should-not (rounded-ui--fixed-footer-p nil state))
+      (setf (rounded-ui--state-expanded state) '(200 . 60))
+      (should (rounded-ui--fixed-footer-p nil state))
+      (let ((truncate-lines nil))
+        (should (rounded-ui--fixed-footer-p nil state)))
+      (should (= calls 2)))))
+
+(ert-deftest rounded-ui-popup-anchor-without-growth ()
+  "Clamp a lone unexpanded popup without querying the input line."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 4)
+    (let ((rounded-ui--windows (make-hash-table :test 'eq))
+          (rounded-ui-grow-child-frames t)
+          (state (make-rounded-ui--state :origin '(0 . 0))))
+      (puthash window state rounded-ui--windows)
+      (cl-letf (((symbol-function 'rounded-ui--input-line-y)
+                 (lambda (_) (ert-fail "Unexpected input position lookup"))))
+        (dolist (y '(0 -10))
+          (setf (rounded-ui--state-origin state) (cons 0 y)
+                (rounded-ui--state-placed state) nil)
+          (rounded-ui--anchor window (list (list window)))
+          (should (equal (rounded-ui--state-placed state) '(0 . 0))))))))
+
+(ert-deftest rounded-ui-popup-resize-skips-overlay-check ()
+  "Invalidate cached height before inspecting overlays after a width change."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 4)
+    (set-window-buffer window (current-buffer))
+    (let* ((geometry (make-rounded-ui--geometry
+                      :body-width (1+ (window-body-width window t))))
+           (key (make-rounded-ui--redraw-key
+                 :viewport (rounded-ui--viewport window) :geometry geometry
+                 :height (window-body-height window t)))
+           (state (make-rounded-ui--state :buffer (current-buffer) :key key)))
+      (cl-letf (((symbol-function 'rounded-ui--popup-current-p)
+                 (lambda (&rest _) (ert-fail "Unexpected popup check"))))
+        (rounded-ui--popup-content-height window state (frame-text-height frame))
+        (should-not (rounded-ui--state-key state))))))
+
+(ert-deftest rounded-ui-popup-reuses-overlay-check ()
+  "Validate once per stable layout and rebuild missing overlays."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 30 5)
+    (setq-local mode-line-format nil)
+    (insert "First\nSecond")
+    (set-window-buffer window (current-buffer))
+    (rounded-ui-mode 1)
+    (redisplay t)
+    (let ((state (gethash window rounded-ui--windows))
+          (live-p (symbol-function 'rounded-ui--overlays-live-p)))
+      (dolist (rounded-ui-grow-child-frames '(t nil))
+        (rounded-ui--refresh window nil (list frame))
+        (let ((checks 0)
+              (overlay (car (rounded-ui--state-overlays state))))
+          (cl-letf (((symbol-function 'rounded-ui--overlays-live-p)
+                     (lambda (s) (cl-incf checks) (funcall live-p s))))
+            (rounded-ui--refresh window nil (list frame)))
+          (should (= checks 1))
+          (should (overlay-buffer overlay))
+          (delete-overlay overlay)
+          (rounded-ui--refresh window nil (list frame))
+          (should (rounded-ui--state-overlays state))
+          (should (rounded-ui--overlays-live-p state)))))))
+
 (defun rounded-ui-test--minibuffer-popup (with-icomplete)
   "Check the last candidate, optionally WITH-ICOMPLETE still active."
   (rounded-ui-test--with-popup (frame window 30 3)
@@ -748,13 +921,32 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
     (rounded-ui-mode 1)
     (rounded-ui-test--wait-for-layout)
     (should (equal (window-margins main) '(1 . 1)))
-    (set-window-margins main 0 0)
-    (rounded-ui--sync)
+    (let ((state (gethash main rounded-ui--windows)))
+      (should state)
+      (rounded-ui--sync)
+      (should (eq state (gethash main rounded-ui--windows)))
+      (set-window-margins main 0 0)
+      (rounded-ui--sync)
+      (should-not (eq state (gethash main rounded-ui--windows))))
     (rounded-ui-test--wait-for-layout)
     (should (equal (window-fringes main) '(1 1 nil nil)))
     (should (> (window-header-line-height main) 0))
     (should (> (window-mode-line-height main) 0))
     (should (equal (window-margins main) '(nil . nil)))))
+
+(ert-deftest rounded-ui-popup-line-height-change ()
+  "Refresh text layout without invalidating unchanged popup edges."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (rounded-ui-test--with-popup (frame window 26 8)
+    (set-window-buffer window (current-buffer))
+    (should (equal (rounded-ui--popup-target frame) (cons window nil)))
+    (let ((height 20))
+      (cl-letf (((symbol-function 'frame-char-height) (lambda (&optional _) height)))
+        (let ((geometry (rounded-ui--measure window))
+              (viewport (rounded-ui--viewport window)))
+          (setq height 21)
+          (should (equal geometry (rounded-ui--measure window)))
+          (should-not (equal viewport (rounded-ui--viewport window))))))))
 
 (ert-deftest rounded-ui-popup-narrow-side ()
   "Share the outline with a two-column scrollbar on either side."
@@ -781,7 +973,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
                (right (if (eq direction 'right) side main)))
           (rounded-ui-mode 1)
           (rounded-ui-test--wait-for-layout)
-          (should (eq (rounded-ui--popup-window frame) main))
+          (should (equal (rounded-ui--popup-target frame) (cons main side)))
           (should (equal (window-fringes left) '(1 0 nil nil)))
           (should (equal (window-fringes right) '(0 1 nil nil)))
           (should (= (window-body-width side t) width))
@@ -827,13 +1019,13 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
   (rounded-ui-test--with-popup (frame main 30 8)
     (set-window-buffer main (current-buffer))
     (let ((other (split-window main nil 'right)))
-      (should-not (rounded-ui--popup-window frame))
+      (should-not (rounded-ui--popup-target frame))
       (delete-window other))
     (with-temp-buffer
       (let ((bar (current-buffer)))
         (with-selected-frame frame
           (display-buffer-in-side-window bar '((side . right) (window-width . 8)))))
-      (should-not (rounded-ui--popup-window frame)))))
+      (should-not (rounded-ui--popup-target frame)))))
 
 (ert-deftest rounded-ui-popup-wrap-after-margins ()
   "Keep a fitted line on one row after adding margins."
@@ -1193,6 +1385,11 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
       (rounded-ui--sync)
       (rounded-ui--sync)
       (should (= (+ width (* 3 column)) (frame-text-width frame)))
+      (let ((rounded-ui-grow-child-frames nil))
+        (rounded-ui--sync)
+        (should (= (+ width column) (frame-text-width frame))))
+      (rounded-ui--sync)
+      (should (= (+ width (* 3 column)) (frame-text-width frame)))
       (rounded-ui-mode -1)
       (should (= (+ width column) (frame-text-width frame)))
       (let ((rounded-ui-grow-child-frames nil))
@@ -1288,6 +1485,22 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
 
     (rounded-ui-mode -1)
     (should-not (window-parameter window 'mode-line-format))))
+
+(ert-deftest rounded-ui-lazy-bottom-row ()
+  "Render the inline bottom once when a fixed footer goes away."
+  (let ((state (make-rounded-ui--state :footer '(fixed)))
+        (geometry (make-rounded-ui--geometry :edge-height 5))
+        calls)
+    (cl-letf (((symbol-function 'rounded-ui--row)
+               (lambda (_geometry part)
+                 (push part calls)
+                 (symbol-name part))))
+      (rounded-ui--border-rows state geometry)
+      (should (equal calls '(side top)))
+      (setf (rounded-ui--state-footer state) nil)
+      (should (equal (nth 2 (rounded-ui--border-rows state geometry)) "bottom"))
+      (rounded-ui--border-rows state geometry)
+      (should (equal calls '(bottom side top))))))
 
 (ert-deftest rounded-ui-popup-switches-footer ()
   "Update the footer when wrapping changes without editing the buffer."

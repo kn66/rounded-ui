@@ -73,14 +73,18 @@
               ((> (window-pixel-width main) (* 3 column))))
     side))
 
-(defun rounded-ui--popup-window (frame)
-  "Return the main window of a visible popup with a supported layout."
-  (when (and (frame-parent frame)
-             (eq t (frame-visible-p frame)))
-    (let ((window (window-main-window frame)))
-      (and (window-live-p window) (not (window-minibuffer-p window))
-           (or (not (window-parent window)) (rounded-ui--popup-side window))
-           window))))
+(defun rounded-ui--popup-target (frame)
+  "Return (MAIN . SIDE) for a supported visible popup FRAME, or nil.
+SIDE is nil for a single-window popup."
+  (when-let* (((frame-parent frame))
+              ((eq t (frame-visible-p frame)))
+              (main (window-main-window frame))
+              ((window-live-p main))
+              ((not (window-minibuffer-p main))))
+    (if (window-parent main)
+        (when-let* ((side (rounded-ui--popup-side main)))
+          (cons main side))
+      (cons main nil))))
 
 (defun rounded-ui--svg-supported-p (&optional frame)
   "Return non-nil if FRAME can display SVG images.
@@ -139,7 +143,7 @@ Pass HEIGHT, RADIUS, FILL, FACE, STROKE and TOP to `rounded-ui--cap'."
 Padding is the width of each margin.  Shift aligns the left border
 with the character grid.  INNER-FRINGE is the pixel gap between a
 minibuffer margin and the text when its border aligns with the frame."
-  body-width padding line-height color background outer-background
+  body-width padding color background outer-background
   inset edge-height popup (shift 0) radius window-width inner-fringe)
 
 ;;;; Dimensions

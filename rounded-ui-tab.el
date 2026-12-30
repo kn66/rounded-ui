@@ -34,10 +34,9 @@
 (require 'tab-bar)
 (require 'rounded-ui-render)
 
-(defun rounded-ui--tab-fill ()
-  "Return the selected tab background as an SVG color."
-  (let* ((bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
-         (tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default)))
+(defun rounded-ui--tab-fill (bar)
+  "Return the selected tab color against the RGB background BAR."
+  (let* ((tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default)))
          (background (if (equal tab bar)
                          (color-name-to-rgb (face-background 'default))
                        tab)))
@@ -48,16 +47,16 @@
           bar 0.18)
        background))))
 
-(defun rounded-ui--inactive-tab-fill (active)
-  "Return the inactive background, keeping it distinct from ACTIVE and the bar."
-  (let ((bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
-        (tab (color-name-to-rgb (face-background 'tab-bar-tab-inactive nil 'default))))
-    (if (or (equal tab bar) (equal (rounded-ui--rgb-hex tab) active))
+(defun rounded-ui--inactive-tab-fill (bar active)
+  "Keep the inactive color distinct from ACTIVE and the RGB background BAR."
+  (let* ((tab (color-name-to-rgb (face-background 'tab-bar-tab-inactive nil 'default)))
+         (fill (unless (equal tab bar) (rounded-ui--rgb-hex tab))))
+    (if (or (null fill) (equal fill active))
         (rounded-ui--rgb-hex
          (color-blend (color-name-to-rgb
                        (face-foreground 'tab-bar-tab-inactive nil 'default))
                       bar 0.09))
-      (rounded-ui--rgb-hex tab))))
+      fill)))
 
 (defun rounded-ui--tab-item-p (item)
   "Return non-nil for a tab label in the tab bar keymap ITEM."
@@ -91,14 +90,16 @@
       keymap
     (let* ((height (frame-char-height))
            (radius (rounded-ui--auto-radius height))
-           (active (rounded-ui--tab-fill))
-           (inactive (rounded-ui--inactive-tab-fill active))
-           caps)
+           (bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
+           (active (rounded-ui--tab-fill bar))
+           inactive caps)
       (mapcar
        (lambda (item)
          (if (not (rounded-ui--tab-item-p item))
              item
-           (let* ((fill (if (eq (car item) 'current-tab) active inactive))
+           (let* ((fill (if (eq (car item) 'current-tab) active
+                          (with-memoization inactive
+                            (rounded-ui--inactive-tab-fill bar active))))
                   (ends (with-memoization (alist-get fill caps)
                           (rounded-ui--caps height radius fill 'tab-bar)))
                   (label (concat (car ends) (nth 2 item) (cdr ends))))

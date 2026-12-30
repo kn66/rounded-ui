@@ -175,14 +175,16 @@ Mode lines wider than the window and narrow header lines can still be
 truncated. Set `rounded-ui-header-line-radius` or `rounded-ui-mode-line-radius` to
 `nil` before enabling the mode to leave that line unchanged.
 
-The mode reserves one column on each side for vertical borders. If only
-the left margin is in use and it is one column wide, the mode widens it
-to two columns. The border goes outside the existing column. One
-zero-width overlay per shared window keeps markers aligned on the first
-visible line. The mode does not scan other overlays.
+The mode reserves one column on each side for vertical borders. If
+either or both margins already use one column, the mode adds a second
+column for the outer border. A zero-width overlay keeps the first
+visible sign inside the border. When the right margin is shared, the
+mode reads visible line-start overlays and copies their right-margin
+signs into window-specific prefixes. It leaves the original overlays
+unchanged.
 
-A wider left margin or any occupied right margin disables both vertical
-borders. The top and bottom decorations remain visible. Fringes sit
+A margin wider than one column disables both vertical borders.
+The top and bottom decorations remain visible. Fringes sit
 inside the borders so truncation arrows and fringe markers stay visible.
 Disabling the mode releases the border columns and restores the original
 fringe placement.
@@ -197,7 +199,8 @@ only when that is also empty. In Org buffers, the sides follow the
 indentation from `org-indent-mode` and the block markers from `org-modern`.
 Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
-different character width or belongs to a popup or side window.
+different character width or right margin width, or belongs to a popup
+or side window.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window

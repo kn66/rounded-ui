@@ -175,14 +175,17 @@ Mode lines wider than the window and narrow header lines can still be
 truncated. Set `rounded-ui-header-line-radius` or `rounded-ui-mode-line-radius` to
 `nil` before enabling the mode to leave that line unchanged.
 
-The mode draws vertical borders only when both margins are free. It
-reserves one column on each side and places the fringes inside the
-borders so truncation arrows stay visible. Disabling the mode releases
-those columns and restores the original fringe placement.
+The mode reserves one column on each side for vertical borders. If only
+the left margin is in use and it is one column wide, the mode widens it
+to two columns. The border goes outside the existing column. One
+zero-width overlay per shared window keeps markers aligned on the first
+visible line. The mode does not scan other overlays.
 
-If either margin is in use, the mode skips both vertical borders and
-keeps the top and bottom decorations. Markers in the fringe can coexist
-with the vertical borders.
+A wider left margin or any occupied right margin disables both vertical
+borders. The top and bottom decorations remain visible. Fringes sit
+inside the borders so truncation arrows and fringe markers stay visible.
+Disabling the mode releases the border columns and restores the original
+fringe placement.
 
 Rounded UI checks the margin widths at layout time. If another package
 reuses the same one-column margins on both sides between redisplays,

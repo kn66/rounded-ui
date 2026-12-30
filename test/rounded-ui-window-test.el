@@ -58,15 +58,21 @@ Restore the window layout before restoring the original mode setting."
 
 ;;; Inline outlines
 
-(defun rounded-ui-test--side-faces (window row)
-  "Check both outer pixels of ROW in WINDOW and return their faces."
+(defun rounded-ui-test--side-faces (window row &optional sign)
+  "Check the outer pixels and optional left SIGN of ROW in WINDOW.
+Return the faces of the two rules."
   (let* ((edges (window-inside-pixel-edges window))
          (origin (car (window-pixel-edges window)))
          (fringes (window-fringes window))
-         (left (- (car edges) origin (car fringes) (frame-char-width)))
+         (inner (- (car edges) origin (car fringes)))
+         (left (- inner (* (car (window-margins window)) (frame-char-width))))
          (right (+ (- (nth 2 edges) origin) (cadr fringes) (frame-char-width) -1))
          (y (+ (window-header-line-height window) (window-tab-line-height window)
                (nth 2 (window-line-height row window)))))
+    (when sign
+      (let ((pos (posn-at-x-y (1- inner) y window t)))
+        (should (eq (posn-area pos) 'left-margin))
+        (should (equal sign (car (posn-string pos))))))
     (cl-loop for x in (list left right)
              for area in '(left-margin right-margin)
              for pos = (posn-at-x-y x y window t)
@@ -411,7 +417,7 @@ Restore the window layout before restoring the original mode setting."
             (should (equal (window-margins) margins))))))))
 
 (ert-deftest rounded-ui-window-same-buffer-margin-reset ()
-  "Yield reserved columns when a package reapplies buffer-local margins."
+  "Respect buffer-local margins when a package reapplies them."
   (skip-unless (rounded-ui-test--outline-display-p 50))
   (rounded-ui-test--with-single-window
     (dolist (margins '((1 . nil) (nil . 1) (1 . 1)))
@@ -426,8 +432,10 @@ Restore the window layout before restoring the original mode setting."
           (set-window-buffer nil (current-buffer))
           (when wait
             (rounded-ui-test--wait-for-layout)
-            (should-not line-prefix)
-            (should (equal (window-margins) margins)))
+            (if (equal margins '(1 . nil))
+                (should (equal (window-margins) '(2 . 1)))
+              (should-not line-prefix)
+              (should (equal (window-margins) margins))))
           (rounded-ui-window-mode -1)
           (should (equal (window-margins) margins))
           (should (equal (window-fringes) '(6 8 t t))))))))
@@ -444,17 +452,56 @@ Restore the window layout before restoring the original mode setting."
         (set-window-margins nil (car margins) (cdr margins))
         (should (equal (window-margins) margins))
         (rounded-ui-test--wait-for-layout)
-        (should-not line-prefix)
-        (should (equal (window-margins) margins))
+        (if (car margins)
+            (should (equal (window-margins) '(2 . 1)))
+          (should-not line-prefix)
+          (should (equal (window-margins) margins)))
         (rounded-ui-window-mode -1)
         (should (equal (window-margins) margins))))))
 
+(ert-deftest rounded-ui-window-left-margin-signs ()
+  "Keep signs inside the border as one of two windows scrolls."
+  (skip-unless (rounded-ui-test--outline-display-p 65 12))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (dotimes (i (frame-height)) (insert (format "line %d\n" i)))
+      (goto-char (point-min))
+      (set-buffer-modified-p nil)
+      (let ((first (make-overlay 1 1))
+            (next (make-overlay (line-beginning-position 2) (line-beginning-position 2))))
+        (overlay-put first 'before-string (rounded-ui--margin 'left-margin "!"))
+        (overlay-put next 'before-string (rounded-ui--margin 'left-margin "+"))
+        (set-window-margins nil 1 nil)
+        (rounded-ui-window-mode 1)
+        (let ((other (split-window-right)))
+          (rounded-ui-test--wait-for-layout)
+          (dolist (window (window-list))
+            (should (equal (window-margins window) '(2 . 1)))
+            (rounded-ui-test--side-faces window 0 "!")
+            (rounded-ui-test--side-faces window 1 "+"))
+          (forward-line 1)
+          (set-window-start nil (point))
+          (rounded-ui-test--wait-for-layout)
+          (rounded-ui-test--side-faces (selected-window) 0 "+")
+          (rounded-ui-test--side-faces other 0 "!"))
+        (rounded-ui-window-mode -1)
+        (dolist (window (window-list))
+          (should (equal (window-margins window) '(1 . nil))))
+        (should-not line-prefix)
+        (should-not wrap-prefix)
+        (let ((remaining (overlays-in 1 (point-max))))
+          (should (= (length remaining) 2))
+          (should (memq first remaining))
+          (should (memq next remaining)))
+        (should-not (buffer-modified-p))))))
+
 (ert-deftest rounded-ui-window-signed-margin ()
-  "Leave a one-column margin and its sign untouched on either side."
+  "Leave right and wider left margins and their signs untouched."
   (skip-unless (rounded-ui-test--outline-display-p 50))
   (rounded-ui-test--with-single-window
     (pcase-dolist (`(,area ,margins)
-                   '((left-margin (1 . nil)) (right-margin (nil . 1))))
+                   '((left-margin (2 . nil)) (right-margin (nil . 1))))
       (with-temp-buffer
         (switch-to-buffer (current-buffer))
         (insert "line\n")

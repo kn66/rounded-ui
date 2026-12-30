@@ -105,8 +105,9 @@ If unspecified, mix 25% of the default foreground into the background."
   "Recent SVG edges, shared across splits and tab changes.")
 
 (cl-defstruct rounded-ui--margin-state
-  "BUFFER owns the reserved columns.  Persistent FRINGES belong to the window."
-  buffer fringes)
+  "BUFFER owns the reserved columns.  Persistent FRINGES belong to the window.
+LEFT is the installed width.  A two-column margin uses ANCHOR at window start."
+  buffer fringes left anchor)
 
 (defvar rounded-ui--side-margins (make-hash-table :test 'eq :weakness 'key)
   "Window to `rounded-ui--margin-state' for reserved margins.")
@@ -138,27 +139,33 @@ Pass ARGS through to SPLIT."
          (new (apply split window args)))
     (when (and saved (window-live-p new)
                (eq (rounded-ui--margin-state-buffer saved) (window-buffer new))
-               (equal (window-margins new) '(1 . 1)))
+               (equal (window-margins new)
+                      (cons (rounded-ui--margin-state-left saved) 1)))
       ;; A split copies fringe placement but can reset persistence.
       (pcase-let ((`(,left ,right ,outside ,_) (rounded-ui--margin-state-fringes saved)))
         (puthash new
                  (make-rounded-ui--margin-state
                   :buffer (window-buffer new)
+                  :left (rounded-ui--margin-state-left saved)
                   :fringes (list left right outside (nth 3 (window-fringes new))))
                  rounded-ui--side-margins)))
     new))
 
 (defun rounded-ui--release-margins (window saved)
   "Release our columns in WINDOW and restore SAVED fringe placement."
+  (when-let* ((anchor (rounded-ui--margin-state-anchor saved)))
+    (delete-overlay anchor))
   (remhash window rounded-ui--side-margins)
   (when (window-live-p window)
     (let ((owned (eq (rounded-ui--margin-state-buffer saved) (window-buffer window)))
           (fringes (rounded-ui--margin-state-fringes saved)))
       (when owned
-        (pcase-let ((`(,left . ,right) (window-margins window)))
-          ;; A single margin replaces the pair reserved for the borders.
-          (when (and left right (or (eq left 1) (eq right 1)))
-            (set-window-margins window (unless (eq left 1) left)
+        (pcase-let* ((`(,left . ,right) (window-margins window))
+                     (ours (eq left (rounded-ui--margin-state-left saved))))
+          ;; A single margin replaces the pair.  Otherwise remove our
+          ;; outer column only on sides whose width is still ours.
+          (when (and left right (or ours (eq right 1)))
+            (set-window-margins window (if ours (1- left) left)
                                 (unless (eq right 1) right)))))
       (pcase-let ((`(,left ,right ,outside ,persistent) fringes))
         (when (and outside (or owned persistent)
@@ -166,17 +173,19 @@ Pass ARGS through to SPLIT."
           (apply #'set-window-fringes window fringes))))))
 
 (defun rounded-ui--reserve-margins (window)
-  "Use one empty column at each outer edge of WINDOW for vertical rules."
-  (or (and (equal (window-margins window) '(1 . 1))
-           (rounded-ui--owned-margins window))
+  "Reserve outer columns in WINDOW beside at most one left margin column."
+  (or (when-let* ((saved (rounded-ui--owned-margins window)))
+        (equal (window-margins window) (cons (rounded-ui--margin-state-left saved) 1)))
       (progn
         (when-let* ((saved (gethash window rounded-ui--side-margins)))
           (rounded-ui--release-margins window saved))
-        (when (and (equal (window-margins window) '(nil . nil))
-                   (set-window-margins window 1 1))
+        (when-let* ((margins (window-margins window))
+                    ((member margins '((nil . nil) (1 . nil))))
+                    (left (if (car margins) 2 1))
+                    ((set-window-margins window left 1)))
           (puthash window
                    (make-rounded-ui--margin-state
-                    :buffer (window-buffer window)
+                    :buffer (window-buffer window) :left left
                     :fringes (rounded-ui--inner-fringes window))
                    rounded-ui--side-margins)))))
 
@@ -311,10 +320,29 @@ Draw the outline in COLOR over BG, at the lower edge if BOTTOM is set."
 (defvar rounded-ui--line-formats (make-hash-table :test 'eq :weakness 'key)
   "Window to (HEADER-FORMAT . MODE-FORMAT) at the last layout.")
 
+(defun rounded-ui--align-left-margin (window)
+  "Keep the first visible sign in WINDOW after the border prefix."
+  (when-let* ((saved (rounded-ui--owned-margins window))
+              ((= 2 (rounded-ui--margin-state-left saved)))
+              (start (window-start window)))
+    ;; Emacs emits the first overlay glyph before the line prefix.
+    (let ((anchor (with-memoization (rounded-ui--margin-state-anchor saved)
+                    (let ((ov (make-overlay start start)))
+                      (overlay-put ov 'window window)
+                      (overlay-put ov 'priority -1)
+                      (overlay-put ov 'before-string
+                                   (rounded-ui--margin 'left-margin '(space :width (0))))
+                      ov))))
+      (unless (and (eq (overlay-buffer anchor) (current-buffer))
+                   (eq start (overlay-start anchor)) (eq start (overlay-end anchor)))
+        (move-overlay anchor start start (current-buffer))))))
+
 (defun rounded-ui--check-inline-layout (window)
   "Request layout when WINDOW's line formats or prefix ownership changes."
   (let ((entry (gethash (current-buffer) rounded-ui--inline-prefixes))
         (formats (gethash window rounded-ui--line-formats)))
+    (when (and entry (eq (car (window-margins window)) 2))
+      (rounded-ui--align-left-margin window))
     (when (or (and formats
                    (or (not (eq header-line-format (car formats)))
                        (not (eq mode-line-format (cdr formats)))))
@@ -566,9 +594,12 @@ EVENT is a frame from the window state hook or the symbol `theme'."
                  (previous (alist-get buffer layouts))
                  (margins (window-margins window))
                  (layout (and bg (not (window-parameter window 'window-side))
-                              (or (equal margins '(nil . nil))
-                                  (and (equal margins '(1 . 1))
-                                       (rounded-ui--owned-margins window)))
+                              (or (member margins '((nil . nil) (1 . nil)))
+                                  (when-let* ((saved (rounded-ui--owned-margins window)))
+                                    (and (eq (cdr margins) 1)
+                                         (or (eq (car margins) 1)
+                                             (eq (car margins)
+                                                 (rounded-ui--margin-state-left saved))))))
                               (frame-char-width frame))))
             (when layout (push window candidates))
             (setf (alist-get buffer layouts)

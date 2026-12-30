@@ -562,6 +562,25 @@ Return the faces of the two rules."
         (rounded-ui-window-mode -1)
         (should (equal (window-margins) margins))))))
 
+(ert-deftest rounded-ui-window-cleared-margin-keeps-shared-border ()
+  "Keep both borders when one margin is cleared opposite a shared margin."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (dolist (margins '((1 . nil) (nil . 1)))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "line")
+        (set-window-margins nil (car margins) (cdr margins))
+        (rounded-ui-window-mode 1)
+        (let ((widths (if (car margins) '(2 . 1) '(1 . 2))))
+          (should (equal (window-margins) widths))
+          (set-window-margins nil (and (car margins) 2) (and (cdr margins) 2))
+          (rounded-ui-test--wait-for-layout)
+          (should (equal (window-margins) widths))
+          (rounded-ui-test--side-faces (selected-window) 0))
+        (rounded-ui-window-mode -1)
+        (should (equal (window-margins) margins))))))
+
 (ert-deftest rounded-ui-window-left-margin-signs ()
   "Keep signs inside the border as one of two windows scrolls."
   (skip-unless (rounded-ui-test--outline-display-p 65 12))

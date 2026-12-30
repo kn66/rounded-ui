@@ -169,11 +169,13 @@ Pass ARGS through to SPLIT."
       (when owned
         (pcase-let* ((`(,left . ,right) (window-margins window))
                      (widths (rounded-ui--margin-state-widths saved))
-                     (ours-left (eq left (car widths)))
-                     (ours-right (eq right (cdr widths))))
-          ;; A single margin replaces the pair.  Otherwise remove our
-          ;; outer column only on sides whose width is still ours.
-          (when (and left right (or ours-left ours-right))
+                     ;; A lone column may be a replacement.  A shared
+                     ;; margin still includes our outer column.
+                     (ours-left (and (or right (eq left 2))
+                                     (eq left (car widths))))
+                     (ours-right (and (or left (eq right 2))
+                                      (eq right (cdr widths)))))
+          (when (or ours-left ours-right)
             (set-window-margins window (if ours-left (1- left) left)
                                 (if ours-right (1- right) right)))))
       (pcase-let ((`(,left ,right ,outside ,persistent) fringes))

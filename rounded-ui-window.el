@@ -254,6 +254,11 @@ Return non-nil if any hidden text was skipped."
           (setq start limit)))
       skipped)))
 
+(defun rounded-ui--before-major-mode-change ()
+  "Restore Org prefixes before the buffer loses its local state."
+  (when-let* ((entry (gethash (current-buffer) rounded-ui--inline-prefixes)))
+    (rounded-ui--remove-prefix (current-buffer) entry)))
+
 (defun rounded-ui--org-edges (window)
   "Decorate newly visible or reindented Org lines in WINDOW."
   (when-let* (((derived-mode-p 'org-mode))
@@ -265,6 +270,8 @@ Return non-nil if any hidden text was skipped."
            (end (min (point-max) (or (window-end window t) start)))
            (range (cons start end))
            (cache (with-memoization rounded-ui--org-views
+                    (add-hook 'change-major-mode-hook
+                              #'rounded-ui--before-major-mode-change nil t)
                     (cons (buffer-modified-tick)
                           (make-hash-table :test 'eq :weakness 'key))))
            (views (cdr cache)))
@@ -285,6 +292,8 @@ Return non-nil if any hidden text was skipped."
       (pcase-let ((`(,_ ,prefix ,line-state ,wrap-state ,cookie) entry))
         (face-remap-remove-relative cookie)
         (when rounded-ui--org-views
+          (remove-hook 'change-major-mode-hook
+                       #'rounded-ui--before-major-mode-change t)
           (save-restriction
             (widen)
             (rounded-ui--org-prefixes (point-min) (point-max) nil))
@@ -572,7 +581,7 @@ Return nil if any display may change independently of the text."
     key))
 
 (defun rounded-ui--scroll (fn &rest args)
-  "Let Emacs measure the live fields directly while FN prepares to scroll."
+  "Call FN with ARGS while letting Emacs measure live mode line fields."
   (let ((rounded-ui--scroll-window (selected-window)))
     (apply fn args)))
 

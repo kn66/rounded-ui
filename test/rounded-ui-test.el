@@ -34,6 +34,43 @@
 (require 'icomplete)
 (require 'rounded-ui-test-helper)
 
+;;; Mode lifecycle
+
+(ert-deftest rounded-ui-mode-toggle-and-unload ()
+  "Check repeated toggles and unloading in an isolated Emacs process."
+  (with-temp-buffer
+    (let ((status
+           (call-process
+            (expand-file-name invocation-name invocation-directory) nil t nil
+            "-Q" "--batch" "-L" (file-name-directory (locate-library "rounded-ui"))
+            "-l" "rounded-ui" "--eval"
+            (prin1-to-string
+             '(progn
+                (dolist (action '(disable unload))
+                  (dotimes (_ 2)
+                    (rounded-ui-mode 1)
+                    (rounded-ui-window-mode 1))
+                  (cl-assert (= 1 (cl-count 'rounded-ui--pre-redisplay
+                                            pre-redisplay-functions)))
+                  (cl-assert (advice-member-p 'rounded-ui--scroll 'scroll-up))
+                  (cl-assert (= 1 (cl-count 'rounded-ui--gap-changed
+                                            (get-variable-watchers 'rounded-ui-window-gap))))
+                  (if (eq action 'disable)
+                      (dotimes (_ 2)
+                        (rounded-ui-mode -1)
+                        (rounded-ui-window-mode -1))
+                    (unload-feature 'rounded-ui)
+                    (cl-assert (not (featurep 'rounded-ui))))
+                  (cl-assert (not (memq 'rounded-ui--pre-redisplay pre-redisplay-functions)))
+                  (cl-assert (not (memq 'rounded-ui--org-edges pre-redisplay-functions)))
+                  (cl-assert (not (advice-member-p 'rounded-ui--scroll 'scroll-up)))
+                  (cl-assert (not (advice-member-p 'rounded-ui--format-tab
+                                                   'tab-bar-make-keymap-1)))
+                  (cl-assert (not (memq 'rounded-ui--gap-changed
+                                        (get-variable-watchers 'rounded-ui-window-gap))))))))))
+      (unless (equal status 0)
+        (ert-fail (buffer-string))))))
+
 ;;; Tab bar
 
 (ert-deftest rounded-ui-preserves-tab-bar-visibility ()
@@ -287,6 +324,21 @@
         (rounded-ui-mode -1)
         (rounded-ui-window-mode -1)
         (unless enabled (minibuffer-depth-indicate-mode -1))))))
+
+(ert-deftest rounded-ui-minibuffer-independent-margins ()
+  "Preserve external changes on either side when detaching the minibuffer."
+  (let* ((window (minibuffer-window))
+         (original (window-margins window))
+         (rounded-ui--windows (make-hash-table :test 'eq))
+         (state (make-rounded-ui--state :buffer (window-buffer window)
+                                        :margins '(nil . 2) :applied '(1 . 1))))
+    (unwind-protect
+        (pcase-dolist (`(,left ,right ,expected)
+                       '((3 1 (3 . 2)) (1 3 (nil . 3)) (3 4 (3 . 4)) (1 1 (nil . 2))))
+          (set-window-margins window left right)
+          (rounded-ui--detach window state)
+          (should (equal (window-margins window) expected)))
+      (set-window-margins window (car original) (cdr original)))))
 
 (ert-deftest rounded-ui-minibuffer ()
   "Accept minibuffer input in place and restore margins and fringes."

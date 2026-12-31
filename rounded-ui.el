@@ -214,7 +214,7 @@ Preserve properties that the completion package has since replaced."
       (when (and placed (equal (frame-position frame) placed))
         (set-frame-position frame (car origin) (cdr origin))))))
 
-(defun rounded-ui--popup-margins (window state)
+(defun rounded-ui--original-margins (window state)
   "Return WINDOW's margins without columns added by Rounded UI.
 Use STATE to preserve later changes on either side independently."
   (let ((current (window-margins window))
@@ -232,7 +232,7 @@ match the values applied by Rounded UI."
     (rounded-ui--release-split split))
 
   (pcase-let (((cl-struct rounded-ui--state
-                          buffer prospects-height margins applied footer
+                          buffer prospects-height applied footer
                           fringes outside)
                state))
     (when (and prospects-height (buffer-live-p buffer))
@@ -242,12 +242,9 @@ match the values applied by Rounded UI."
           (setq icomplete-prospects-height (cdr prospects-height)))))
 
     (when (window-live-p window)
-      (when (eq (window-buffer window) buffer)
-        (let ((restore (if (window-minibuffer-p window)
-                           (and (equal (window-margins window) applied) margins)
-                         (rounded-ui--popup-margins window state))))
-          (when restore
-            (set-window-margins window (car restore) (cdr restore)))))
+      (when (and applied (eq (window-buffer window) buffer))
+        (let ((restore (rounded-ui--original-margins window state)))
+          (set-window-margins window (car restore) (cdr restore))))
       (when footer
         (rounded-ui--sync-footer window state nil))
       (when (equal (window-fringes window) outside)
@@ -662,7 +659,7 @@ Return non-nil if the requested margins fit."
                (frame (window-frame window))
                (margins
                 (if popup
-                    (let ((original (rounded-ui--popup-margins window state)))
+                    (let ((original (rounded-ui--original-margins window state)))
                       (setf (rounded-ui--state-margins state) original)
                       (cons (or (car original) 1) (or (cdr original) 1)))
                   (let ((columns (ceiling padding (frame-char-width frame))))
@@ -876,7 +873,7 @@ to the vertical axis.  Later fits must exclude our margins and footer."
               ((minibufferp (window-buffer window))))
     (when-let* ((state (gethash window rounded-ui--windows))
                 ((eq (window-buffer window) (rounded-ui--state-buffer state)))
-                (margins (rounded-ui--popup-margins window state)))
+                (margins (rounded-ui--original-margins window state)))
       (rounded-ui--clear state)
       (with-current-buffer (window-buffer window)
         (when (eq (cdr (rounded-ui--candidates)) 'before-string)
@@ -967,36 +964,31 @@ target list."
 
 ;;; Global minor modes
 
-(defun rounded-ui--set-hooks (enabled bindings)
-  "Add or remove hook BINDINGS according to ENABLED.
-Each entry is (FUNCTION DEPTH HOOK...).  A depth of 0 is the default."
-  (pcase-dolist (`(,fn ,depth . ,hooks) bindings)
-    (dolist (hook hooks)
-      (if enabled
-          (add-hook hook fn depth)
-        (remove-hook hook fn)))))
-
 ;;;###autoload
 (define-minor-mode rounded-ui-window-mode
   "Round mode lines and decorate free lines and margins.
 See `rounded-ui-mode' for minibuffers, popups and tabs."
   :global t :group 'rounded-ui
-  (rounded-ui--set-hooks
-   rounded-ui-window-mode
-   '((rounded-ui--org-edges 85 pre-redisplay-functions)
-     (rounded-ui--check-inline-layout 90 pre-redisplay-functions)
-     (rounded-ui--inline-sync 90 window-state-change-hook)
-     (rounded-ui--theme-changed 90 enable-theme-functions disable-theme-functions)))
   (dolist (fn '(scroll-up scroll-down))
     (if rounded-ui-window-mode
         (advice-add fn :around #'rounded-ui--scroll)
       (advice-remove fn #'rounded-ui--scroll)))
   (if rounded-ui-window-mode
       (progn
+        (add-hook 'pre-redisplay-functions #'rounded-ui--org-edges 85)
+        (add-hook 'pre-redisplay-functions #'rounded-ui--check-inline-layout 90)
+        (add-hook 'window-state-change-hook #'rounded-ui--inline-sync 90)
+        (add-hook 'enable-theme-functions #'rounded-ui--theme-changed 90)
+        (add-hook 'disable-theme-functions #'rounded-ui--theme-changed 90)
         (advice-add 'set-window-buffer :around #'rounded-ui--keep-margins)
         (advice-add 'split-window :around #'rounded-ui--inherit-margins)
         (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
         (rounded-ui--inline-sync))
+    (remove-hook 'pre-redisplay-functions #'rounded-ui--org-edges)
+    (remove-hook 'pre-redisplay-functions #'rounded-ui--check-inline-layout)
+    (remove-hook 'window-state-change-hook #'rounded-ui--inline-sync)
+    (remove-hook 'enable-theme-functions #'rounded-ui--theme-changed)
+    (remove-hook 'disable-theme-functions #'rounded-ui--theme-changed)
     (advice-remove 'set-window-buffer #'rounded-ui--keep-margins)
     (advice-remove 'split-window #'rounded-ui--inherit-margins)
     (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
@@ -1010,19 +1002,33 @@ on frames with SVG support.  It preserves tab bar visibility.
 See `rounded-ui-window-mode' for ordinary window outlines."
   :global t :group 'rounded-ui
 
-  (rounded-ui--set-hooks
-   rounded-ui-mode
-   '((rounded-ui--reserve-rows 90 minibuffer-setup-hook)
-     (rounded-ui--sync 0 minibuffer-setup-hook post-command-hook window-state-change-hook)
-     (rounded-ui--pre-redisplay 0 pre-redisplay-functions)
-     (rounded-ui--exit 0 minibuffer-exit-hook)))
-
   (if rounded-ui-mode
-      (advice-add 'fit-frame-to-buffer-1 :before #'rounded-ui--before-frame-fit)
+      (progn
+        (add-hook 'minibuffer-setup-hook #'rounded-ui--reserve-rows 90)
+        (add-hook 'minibuffer-setup-hook #'rounded-ui--sync)
+        (add-hook 'post-command-hook #'rounded-ui--sync)
+        (add-hook 'window-state-change-hook #'rounded-ui--sync)
+        (add-hook 'pre-redisplay-functions #'rounded-ui--pre-redisplay)
+        (add-hook 'minibuffer-exit-hook #'rounded-ui--exit)
+        (advice-add 'fit-frame-to-buffer-1 :before #'rounded-ui--before-frame-fit))
+    (remove-hook 'minibuffer-setup-hook #'rounded-ui--reserve-rows)
+    (remove-hook 'minibuffer-setup-hook #'rounded-ui--sync)
+    (remove-hook 'post-command-hook #'rounded-ui--sync)
+    (remove-hook 'window-state-change-hook #'rounded-ui--sync)
+    (remove-hook 'pre-redisplay-functions #'rounded-ui--pre-redisplay)
+    (remove-hook 'minibuffer-exit-hook #'rounded-ui--exit)
     (advice-remove 'fit-frame-to-buffer-1 #'rounded-ui--before-frame-fit))
   (rounded-ui--set-tab-advice rounded-ui-mode)
   (force-mode-line-update t)
   (rounded-ui--sync))
+
+(defun rounded-ui-unload-function ()
+  "Disable Rounded UI modes before unloading the library."
+  (when rounded-ui-mode
+    (rounded-ui-mode -1))
+  (when rounded-ui-window-mode
+    (rounded-ui-window-mode -1))
+  nil)
 
 (provide 'rounded-ui)
 ;;; rounded-ui.el ends here

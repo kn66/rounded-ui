@@ -196,6 +196,31 @@ Return the faces of the two rules."
         (should (equal-including-properties line (get-char-property (point) 'line-prefix)))
         (should (equal-including-properties wrap (get-char-property (point) 'wrap-prefix)))))))
 
+(ert-deftest rounded-ui-org-major-mode-change ()
+  "Restore Org prefixes before changing the buffer's major mode."
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "* Heading\nBody\n")
+      (goto-char (point-min))
+      (org-mode)
+      (org-indent-mode 1)
+      (org-indent-indent-buffer)
+      (let ((line (get-text-property 1 'line-prefix))
+            (wrap (get-text-property 1 'wrap-prefix))
+            (rounded-ui--inline-prefixes (make-hash-table :test 'eq))
+            (rounded-ui--external-prefixes (make-hash-table :test 'eq)))
+        (rounded-ui--sync-prefixes (list (cons (current-buffer) '(8 . 1))))
+        (rounded-ui--org-edges (selected-window))
+        (should (eq line (get-text-property 0 'rounded-ui-original
+                                            (get-text-property 1 'line-prefix))))
+        (should (eq wrap (get-text-property 0 'rounded-ui-original
+                                            (get-text-property 1 'wrap-prefix))))
+        (fundamental-mode)
+        (should (eq line (get-text-property 1 'line-prefix)))
+        (should (eq wrap (get-text-property 1 'wrap-prefix)))
+        (should-not (gethash (current-buffer) rounded-ui--inline-prefixes))))))
+
 (ert-deftest rounded-ui-org-shared-window-ranges ()
   "Cache each Org view across prefix edits and invalidate both on reindent."
   (rounded-ui-test--with-single-window

@@ -741,6 +741,31 @@ Return the faces of the two rules."
               (should (equal (window-margins window) (cons left 1))))
             (delete-window other)))))))
 
+(ert-deftest rounded-ui-window-cloned-margin-signs ()
+  "Keep each window's border and first sign when copying a window state."
+  (skip-unless (rounded-ui-test--outline-display-p 40 16))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "Body\n")
+      (goto-char 1)
+      (let ((sign (make-overlay 1 1)))
+        (overlay-put sign 'before-string (rounded-ui--margin 'right-margin "!"))
+        (set-window-margins nil 1 1)
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (let* ((source (selected-window))
+               (state (window-state-get source))
+               (clone (split-window-below)))
+          (window-state-put state clone 'safe)
+          (rounded-ui-test--wait-for-layout)
+          (dolist (window (list source clone))
+            (rounded-ui-test--side-faces window 0 nil "!"))
+          (rounded-ui-window-mode -1)
+          (dolist (window (list source clone))
+            (should (equal (window-margins window) '(1 . 1))))
+          (should (equal (overlays-in 1 (point-max)) (list sign))))))))
+
 (ert-deftest rounded-ui-window-right-margin-updates ()
   "Reuse unchanged prefixes and track sign changes without buffer edits."
   (save-window-excursion

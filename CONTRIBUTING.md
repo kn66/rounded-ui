@@ -26,10 +26,10 @@ frame is too small for the required window layout.
 
 ## Package checks
 
-The four libraries form one package.  The directory settings tell
-[package-lint](https://github.com/purcell/package-lint) to read the
-dependencies and package prefix from `rounded-ui.el`.  With package-lint
-installed, run these checks from the repository root.
+With [package-lint](https://github.com/purcell/package-lint) installed,
+run these checks from the repository root. The first command sets
+`package-lint-main-file` so all four libraries use the dependencies and
+package prefix from `rounded-ui.el`.
 
 ```sh
 emacs -Q --batch -l package -f package-initialize -l package-lint \

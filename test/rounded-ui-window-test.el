@@ -53,6 +53,7 @@ Restore the window layout before restoring the original mode setting."
        (unwind-protect
            (save-window-excursion
              (delete-other-windows)
+             (set-window-scroll-bars nil nil nil nil nil t)
              ,@body)
          (rounded-ui-window-mode (if ,enabled 1 -1))))))
 
@@ -195,6 +196,36 @@ Return the faces of the two rules."
         (rounded-ui-window-mode -1)
         (should (equal-including-properties line (get-char-property (point) 'line-prefix)))
         (should (equal-including-properties wrap (get-char-property (point) 'wrap-prefix)))))))
+
+(ert-deftest rounded-ui-org-modern-indent ()
+  "Keep bracket prefixes and exclude border marks from block indentation."
+  (skip-unless (rounded-ui-test--outline-display-p))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (org-mode)
+      (insert "#+begin_src\nbody\n#+end_src\n")
+      (goto-char (point-min))
+      (let* ((bracket (propertize "│" 'face 'org-modern-indent-bracket-line))
+             (indented (concat (propertize "  " 'face '(org-indent default)) bracket))
+             (body (pos-bol 2)))
+        (cl-letf (((get 'org-modern-indent-bracket-line 'face-alias) 'default)
+                  ((symbol-function 'org-modern-indent--draw-block)
+                   (lambda (_beg _end _beg0 _end0 indent _real) indent)))
+          (dolist (prefix (list bracket indented))
+            (add-text-properties (point-min) (point-max)
+                                 (list 'line-prefix prefix 'wrap-prefix prefix))
+            (rounded-ui-window-mode 1)
+            (redisplay t)
+            (rounded-ui-test--side-faces (selected-window) 1)
+            (let ((width (length (get-text-property (point) 'line-prefix))))
+              (should (= (length prefix)
+                         (org-modern-indent--draw-block
+                          body body (point) (point-max) width 0))))
+            (rounded-ui-window-mode -1)
+            (dolist (prop '(line-prefix wrap-prefix))
+              (should (equal-including-properties
+                       prefix (get-text-property body prop))))))))))
 
 (ert-deftest rounded-ui-org-major-mode-change ()
   "Restore Org prefixes before changing the buffer's major mode."
@@ -534,6 +565,26 @@ Return the faces of the two rules."
       (should (equal (window-margins) '(3 . 2)))
       (should (equal (window-fringes) '(6 8 t t))))))
 
+(ert-deftest rounded-ui-window-restored-margins ()
+  "Keep the same border columns across repeated configuration restores."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (dolist (margins '((nil . nil) (1 . 1)))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (set-window-margins nil (car margins) (cdr margins))
+        (rounded-ui-window-mode 1)
+        (dotimes (_ 3)
+          (save-window-excursion
+            (with-temp-buffer
+              (switch-to-buffer (current-buffer))
+              (rounded-ui--inline-sync)))
+          (rounded-ui--inline-sync)
+          (should (equal (window-margins) (if (car margins) '(2 . 2) '(1 . 1))))
+          (should line-prefix))
+        (rounded-ui-window-mode -1)
+        (should (equal (window-margins) margins))))))
+
 (ert-deftest rounded-ui-window-buffer-margin-ownership ()
   "Preserve the new buffer's margins even when they match reserved columns."
   (skip-unless (rounded-ui-test--outline-display-p 50))
@@ -689,6 +740,31 @@ Return the faces of the two rules."
             (dolist (window (window-list))
               (should (equal (window-margins window) (cons left 1))))
             (delete-window other)))))))
+
+(ert-deftest rounded-ui-window-cloned-margin-signs ()
+  "Keep each window's border and first sign when copying a window state."
+  (skip-unless (rounded-ui-test--outline-display-p 40 16))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "Body\n")
+      (goto-char 1)
+      (let ((sign (make-overlay 1 1)))
+        (overlay-put sign 'before-string (rounded-ui--margin 'right-margin "!"))
+        (set-window-margins nil 1 1)
+        (rounded-ui-window-mode 1)
+        (rounded-ui-test--wait-for-layout)
+        (let* ((source (selected-window))
+               (state (window-state-get source))
+               (clone (split-window-below)))
+          (window-state-put state clone 'safe)
+          (rounded-ui-test--wait-for-layout)
+          (dolist (window (list source clone))
+            (rounded-ui-test--side-faces window 0 nil "!"))
+          (rounded-ui-window-mode -1)
+          (dolist (window (list source clone))
+            (should (equal (window-margins window) '(1 . 1))))
+          (should (equal (overlays-in 1 (point-max)) (list sign))))))))
 
 (ert-deftest rounded-ui-window-right-margin-updates ()
   "Reuse unchanged prefixes and track sign changes without buffer edits."
@@ -1019,6 +1095,34 @@ Return the faces of the two rules."
         (set-frame-parameter frame 'right-divider-width width)
         (set-frame-parameter frame 'bottom-divider-width bottom)))))
 
+(ert-deftest rounded-ui-window-scroll-bar-edges ()
+  "Align free edges and caps with the margins on either side of a scroll bar."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "Body\n")
+      (rounded-ui-window-mode 1)
+      (dolist (side '(left right nil))
+        (set-window-scroll-bars nil 15 side)
+        (should (eq (car (window-current-scroll-bars)) side))
+        (dolist (label '(nil "Label"))
+          (setq-local header-line-format label mode-line-format label)
+          (rounded-ui--inline-sync)
+          (rounded-ui-test--wait-for-layout)
+          (let ((left (if (eq side 'left) 15 0))
+                (right (- (window-pixel-width) (window-right-divider-width)
+                          (if (eq side 'right) 15 0))))
+            (dolist (y (list (/ (window-header-line-height) 2)
+                             (- (window-pixel-height) (window-bottom-divider-width)
+                                (/ (window-mode-line-height) 2))))
+              (dolist (x (list left (1- right)))
+                (should (posn-image (posn-at-x-y x y nil t))))
+              (when side
+                (should-not (posn-image (posn-at-x-y
+                                         (if (eq side 'left) (1- left) right)
+                                         y nil t)))))))))))
+
 (ert-deftest rounded-ui-standard-mode-line-caps ()
   "Round both ends of the standard mode line and restore it on disable."
   (skip-unless (rounded-ui-test--outline-display-p 50))
@@ -1075,6 +1179,27 @@ Return the faces of the two rules."
               (dolist (x (list 1 (- (window-pixel-width) 2)))
                 (let ((image (posn-image (posn-at-x-y x y nil t))))
                   (should (eq (plist-get (cdr image) :type) 'svg)))))))))))
+
+(ert-deftest rounded-ui-multi-face-lines ()
+  "Preserve distinct faces within one evaluated mode or header line field."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format
+                  '((:eval (concat (propertize "A" 'face 'error)
+                                   (propertize "B" 'face 'success))))
+                  header-line-format mode-line-format)
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (dolist (param '(mode-line-format header-line-format))
+        (let* ((text (format-mode-line (window-parameter nil param)))
+               (index (string-match "AB" text))
+               (first (flatten-tree (get-text-property index 'face text)))
+               (second (flatten-tree (get-text-property (1+ index) 'face text))))
+          (should (memq 'error first))
+          (should (memq 'success second))
+          (should-not (memq 'error second)))))))
 
 (ert-deftest rounded-ui-custom-mode-line-caps ()
   "Keep live text, mouse bindings and faces between both caps."
@@ -1165,6 +1290,7 @@ Return the faces of the two rules."
   (rounded-ui-test--with-single-window
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
+      (set-window-fringes nil 0 0)
       (let* ((target (list 20))
              (spacer (propertize " " 'display (list 'space :align-to target)))
              (rounded-ui-mode-line-radius 8))

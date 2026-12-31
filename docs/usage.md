@@ -153,6 +153,8 @@ unchanged.
 A margin wider than one column disables both vertical borders.
 The top and bottom decorations remain visible. Fringes sit
 inside the borders so truncation arrows and fringe markers stay visible.
+Vertical scroll bars stay outside the outline. The top and bottom
+corners align with the side borders on either side of the window.
 Disabling the mode releases the border columns and restores the original
 fringe placement.
 
@@ -163,7 +165,8 @@ display its signs before enabling `rounded-ui-window-mode`.
 
 The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
 only when that is also empty. In Org buffers, the sides follow the
-indentation from `org-indent-mode` and the block markers from `org-modern`.
+indentation from `org-indent-mode` and the block markers from `org-modern`
+and `org-modern-indent`.
 Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
 different character width or right margin width, or belongs to a popup

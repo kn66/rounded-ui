@@ -1019,6 +1019,10 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
                        (display-buffer-in-side-window
                         bar `((side . ,direction) (window-width . 2)))))
                (width (window-pixel-width side))
+               (preserved (progn
+                            (when (eq direction 'right)
+                              (window-preserve-size side nil t))
+                            (window-parameter side 'window-preserved-size)))
                (border (face-attribute 'vertical-border :foreground frame))
                (box (face-attribute 'mode-line-inactive :box frame))
                (left (if (eq direction 'left) side main))
@@ -1042,6 +1046,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (let ((expanded (frame-text-height frame)))
             (set-frame-width frame (+ (frame-text-width frame) 20) nil t)
             (rounded-ui-test--wait-for-layout)
+            (should (= (window-body-width side t) width))
             (should (= expanded (frame-text-height frame))))
           (set-window-parameter side 'header-line-format "Owner")
           (rounded-ui--sync)
@@ -1053,6 +1058,7 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (should (equal border (face-attribute 'vertical-border :foreground frame)))
           (should (equal box (face-attribute 'mode-line-inactive :box frame)))
           (should (= (window-pixel-width side) width))
+          (should (eq (window-parameter side 'window-preserved-size) preserved))
           (should (= (frame-text-height frame) height))
           (dolist (w (list main side))
             (should-not (window-parameter w 'header-line-format))

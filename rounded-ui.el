@@ -70,9 +70,10 @@ holds (APPLIED . ORIGINAL) when this mode limits Icomplete candidates."
 
 (cl-defstruct rounded-ui--split
   "Settings owned by a popup with a narrow SIDE window.
-WIDTH records a one-pixel enlargement.  LINES holds each window's
+WIDTH records a one-pixel enlargement.  PRESERVATION pairs the original
+and installed `window-preserved-size' parameters.  LINES holds each window's
 original fringes, installed fringes and edge formats."
-  side width lines geometry)
+  side width preservation lines geometry)
 
 (defvar rounded-ui-mode)
 
@@ -693,7 +694,12 @@ Return non-nil if the requested margins fit."
       (when (equal installed (window-fringes window))
         (apply #'set-window-fringes window original))))
   (let ((side (rounded-ui--split-side split))
+        (preservation (rounded-ui--split-preservation split))
         (window-resize-pixelwise t))
+    (when (and preservation (window-live-p side)
+               (eq (window-parameter side 'window-preserved-size)
+                   (cdr preservation)))
+      (set-window-parameter side 'window-preserved-size (car preservation)))
     (when (and (window-live-p side)
                (equal (window-pixel-width side) (rounded-ui--split-width split))
                (window-resizable-p side -1 t t t))
@@ -717,7 +723,8 @@ candidate buffers need no text properties or overlays."
          (split (with-memoization (rounded-ui--state-split state)
                   (make-rounded-ui--split :side side)))
          (left (if side (window-child (frame-root-window frame)) main))
-         (right (if side (window-next-sibling left) main)))
+         (right (if side (window-next-sibling left) main))
+         widened)
     (if (not (and (rounded-ui--split-free-p main split)
                   (or (not side) (rounded-ui--split-free-p side split))))
         (rounded-ui--detach main state)
@@ -738,6 +745,7 @@ candidate buffers need no text properties or overlays."
       (when (and side (= (window-pixel-width side) (* 2 (frame-char-width frame)))
                  (window-resizable-p side 1 t t t))
         (window-resize side 1 t t t)
+        (setq widened t)
         (setf (rounded-ui--split-width split) (window-pixel-width side)))
       ;; Cache the seam and total width.  Scrolling changes neither.
       (setf (rounded-ui--geometry-window-width geometry) (frame-inner-width frame)
@@ -758,6 +766,13 @@ candidate buffers need no text properties or overlays."
                 (set-window-parameter w 'mode-line-format footer)
                 (setf (alist-get w (rounded-ui--split-lines split))
                       (list original (window-fringes w) header footer)))))))
+      ;; Keep frame resizes from distributing extra pixels to the scrollbar.
+      ;; Preserve its body width only after installing the outer fringe.
+      (when (and widened (not (window-preserved-size side t)))
+        (let ((original (window-parameter side 'window-preserved-size)))
+          (window-preserve-size side t t)
+          (setf (rounded-ui--split-preservation split)
+                (cons original (window-parameter side 'window-preserved-size)))))
       (setf (rounded-ui--split-geometry split) geometry))))
 
 ;;;; Redraw decisions

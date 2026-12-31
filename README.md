@@ -87,19 +87,29 @@ Borders follow your theme. See [colors](docs/usage.md#colors) to customize the f
 Both modes are enabled in each screenshot. The borders use the theme's
 colors. Select an image to see it at full size.
 
-### Modus
+### Modus Operandi (light)
 
-| Modus Operandi (light) | Modus Vivendi (dark) |
-| --- | --- |
-| [![Fido Vertical with Modus Operandi](screenshots/modus-operandi-minibuffer.png)](screenshots/modus-operandi-minibuffer.png) | [![Fido Vertical with Modus Vivendi](screenshots/modus-vivendi-minibuffer.png)](screenshots/modus-vivendi-minibuffer.png) |
-| [![Corfu with Modus Operandi](screenshots/modus-operandi-corfu.png)](screenshots/modus-operandi-corfu.png) | [![Corfu with Modus Vivendi](screenshots/modus-vivendi-corfu.png)](screenshots/modus-vivendi-corfu.png) |
+[![Fido Vertical with Modus Operandi](screenshots/modus-operandi-minibuffer.png)](screenshots/modus-operandi-minibuffer.png)
 
-### Solarized
+[![Corfu with Modus Operandi](screenshots/modus-operandi-corfu.png)](screenshots/modus-operandi-corfu.png)
 
-| Solarized Light | Solarized Dark |
-| --- | --- |
-| [![Fido Vertical with Solarized Light](screenshots/solarized-light-minibuffer.png)](screenshots/solarized-light-minibuffer.png) | [![Fido Vertical with Solarized Dark](screenshots/solarized-dark-minibuffer.png)](screenshots/solarized-dark-minibuffer.png) |
-| [![Corfu with Solarized Light](screenshots/solarized-light-corfu.png)](screenshots/solarized-light-corfu.png) | [![Corfu with Solarized Dark](screenshots/solarized-dark-corfu.png)](screenshots/solarized-dark-corfu.png) |
+### Modus Vivendi (dark)
+
+[![Fido Vertical with Modus Vivendi](screenshots/modus-vivendi-minibuffer.png)](screenshots/modus-vivendi-minibuffer.png)
+
+[![Corfu with Modus Vivendi](screenshots/modus-vivendi-corfu.png)](screenshots/modus-vivendi-corfu.png)
+
+### Solarized Light
+
+[![Fido Vertical with Solarized Light](screenshots/solarized-light-minibuffer.png)](screenshots/solarized-light-minibuffer.png)
+
+[![Corfu with Solarized Light](screenshots/solarized-light-corfu.png)](screenshots/solarized-light-corfu.png)
+
+### Solarized Dark
+
+[![Fido Vertical with Solarized Dark](screenshots/solarized-dark-minibuffer.png)](screenshots/solarized-dark-minibuffer.png)
+
+[![Corfu with Solarized Dark](screenshots/solarized-dark-corfu.png)](screenshots/solarized-dark-corfu.png)
 
 </details>
 

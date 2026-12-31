@@ -109,12 +109,16 @@ If unspecified, mix 25% of the default foreground into the background."
 (defvar rounded-ui--last-fit nil
   "Last (GAP TEXT RESULT) for repeated mode line evaluations in one redisplay.")
 
-(cl-defstruct rounded-ui--margin-state
+(cl-defstruct rounded-ui--reservation
   "BUFFER owns the reserved columns.  Persistent FRINGES belong to the window.
-WIDTHS holds the installed (LEFT . RIGHT) pair.  ANCHOR keeps
-the first sign after the prefix.  SIGNS maps source overlays to this
-window's right margin signs."
-  buffer fringes widths anchor signs)
+WIDTHS holds the installed (LEFT . RIGHT) pair."
+  (buffer nil :read-only t) (fringes nil :read-only t) (widths nil :read-only t))
+
+(cl-defstruct rounded-ui--margin-state
+  "Overlays for one window displaying RESERVATION.
+ANCHOR keeps the first sign after the prefix.  SIGNS maps source
+overlays to this window's right margin signs."
+  reservation anchor signs)
 
 (cl-defstruct rounded-ui--sign
   "MARK displays PREFIX with TEXT in place of the first space in BASE.
@@ -127,26 +131,26 @@ SEEN records whether the source still qualifies in this redisplay."
 (defun rounded-ui--clear-margin-overlays (saved)
   "Remove temporary overlays from SAVED when its window changes."
   (when-let* ((anchor (rounded-ui--margin-state-anchor saved)))
-    (delete-overlay anchor)
-    (setf (rounded-ui--margin-state-anchor saved) nil))
+    (delete-overlay anchor))
   (when-let* ((signs (rounded-ui--margin-state-signs saved)))
-    (maphash (lambda (_ sign) (delete-overlay (rounded-ui--sign-mark sign))) signs)
-    (setf (rounded-ui--margin-state-signs saved) nil)))
+    (maphash (lambda (_ sign) (delete-overlay (rounded-ui--sign-mark sign))) signs)))
 
 (defun rounded-ui--sync-margin-state (window)
   "Return WINDOW's reservation, retiring overlays from the previous layout."
   (let ((saved (window-parameter window 'rounded-ui-margins))
         (old (gethash window rounded-ui--side-margins)))
-    (unless (eq old saved)
+    (unless (eq (and old (rounded-ui--margin-state-reservation old)) saved)
       (when old (rounded-ui--clear-margin-overlays old))
-      (if saved (puthash window saved rounded-ui--side-margins)
+      (if saved
+          (puthash window (make-rounded-ui--margin-state :reservation saved)
+                   rounded-ui--side-margins)
         (remhash window rounded-ui--side-margins)))
     saved))
 
 (defun rounded-ui--owned-margins (window)
   "Return the margin reservation for WINDOW's current buffer, if any."
   (let ((saved (rounded-ui--sync-margin-state window)))
-    (and saved (eq (rounded-ui--margin-state-buffer saved) (window-buffer window))
+    (and saved (eq (rounded-ui--reservation-buffer saved) (window-buffer window))
          saved)))
 
 (defun rounded-ui--keep-margins (set-buffer window buffer &optional keep-margins)
@@ -161,10 +165,10 @@ Transfer reserved columns only when the margins are preserved."
         ;; Keep the record until persistent fringe placement is restored.
         (set-window-parameter
          target 'rounded-ui-margins
-         (make-rounded-ui--margin-state
+         (make-rounded-ui--reservation
           :buffer (and keep-margins (window-buffer target))
-          :widths (rounded-ui--margin-state-widths saved)
-          :fringes (rounded-ui--margin-state-fringes saved)))))))
+          :widths (rounded-ui--reservation-widths saved)
+          :fringes (rounded-ui--reservation-fringes saved)))))))
 
 (defun rounded-ui--inherit-margins (split &optional window &rest args)
   "Track margins copied by SPLIT from WINDOW into a new window.
@@ -173,29 +177,30 @@ Pass ARGS through to SPLIT."
          (saved (rounded-ui--owned-margins source))
          (new (apply split window args)))
     (when (and saved (window-live-p new)
-               (eq (rounded-ui--margin-state-buffer saved) (window-buffer new))
-               (equal (window-margins new) (rounded-ui--margin-state-widths saved)))
+               (eq (rounded-ui--reservation-buffer saved) (window-buffer new))
+               (equal (window-margins new) (rounded-ui--reservation-widths saved)))
       ;; A split copies fringe placement but can reset persistence.
-      (pcase-let ((`(,left ,right ,outside ,_) (rounded-ui--margin-state-fringes saved)))
+      (pcase-let ((`(,left ,right ,outside ,_) (rounded-ui--reservation-fringes saved)))
         (set-window-parameter
          new 'rounded-ui-margins
-         (make-rounded-ui--margin-state
+         (make-rounded-ui--reservation
           :buffer (window-buffer new)
-          :widths (rounded-ui--margin-state-widths saved)
+          :widths (rounded-ui--reservation-widths saved)
           :fringes (list left right outside (nth 3 (window-fringes new)))))))
     new))
 
-(defun rounded-ui--release-margins (window saved)
-  "Release our columns in WINDOW and restore SAVED fringe placement."
-  (rounded-ui--clear-margin-overlays saved)
+(defun rounded-ui--release-margins (window state)
+  "Release our columns in WINDOW and restore fringe placement from STATE."
+  (rounded-ui--clear-margin-overlays state)
   (remhash window rounded-ui--side-margins)
   (when (window-live-p window)
     (set-window-parameter window 'rounded-ui-margins nil)
-    (let ((owned (eq (rounded-ui--margin-state-buffer saved) (window-buffer window)))
-          (fringes (rounded-ui--margin-state-fringes saved)))
+    (let* ((saved (rounded-ui--margin-state-reservation state))
+           (owned (eq (rounded-ui--reservation-buffer saved) (window-buffer window)))
+           (fringes (rounded-ui--reservation-fringes saved)))
       (when owned
         (pcase-let* ((`(,left . ,right) (window-margins window))
-                     (widths (rounded-ui--margin-state-widths saved))
+                     (widths (rounded-ui--reservation-widths saved))
                      ;; A lone column may be a replacement.  A shared
                      ;; margin still includes our outer column.
                      (ours-left (and (or right (eq left 2))
@@ -213,11 +218,12 @@ Pass ARGS through to SPLIT."
 (defun rounded-ui--margin-widths (window)
   "Return installed or eligible margin widths for WINDOW.
 Release stale reservations before checking for space on each side."
-  (let ((saved (gethash window rounded-ui--side-margins)))
-    (if (and saved (eq (rounded-ui--margin-state-buffer saved) (window-buffer window))
-             (equal (window-margins window) (rounded-ui--margin-state-widths saved)))
-        (rounded-ui--margin-state-widths saved)
-      (when saved (rounded-ui--release-margins window saved))
+  (let* ((state (gethash window rounded-ui--side-margins))
+         (saved (and state (rounded-ui--margin-state-reservation state))))
+    (if (and saved (eq (rounded-ui--reservation-buffer saved) (window-buffer window))
+             (equal (window-margins window) (rounded-ui--reservation-widths saved)))
+        (rounded-ui--reservation-widths saved)
+      (when state (rounded-ui--release-margins window state))
       (pcase-let ((`(,left . ,right) (window-margins window)))
         (when (and (memq left '(nil 1)) (memq right '(nil 1)))
           (cons (if left 2 1) (if right 2 1)))))))
@@ -226,13 +232,12 @@ Release stale reservations before checking for space on each side."
   "Reserve outer columns in WINDOW for the proposed WIDTHS."
   (unless (gethash window rounded-ui--side-margins)
     (when (set-window-margins window (car widths) (cdr widths))
-      (puthash window
-               (set-window-parameter
-                window 'rounded-ui-margins
-                (make-rounded-ui--margin-state
-                 :buffer (window-buffer window) :widths widths
-                 :fringes (rounded-ui--inner-fringes window)))
-               rounded-ui--side-margins))))
+      (set-window-parameter
+       window 'rounded-ui-margins
+       (make-rounded-ui--reservation
+        :buffer (window-buffer window) :widths widths
+        :fringes (rounded-ui--inner-fringes window)))
+      (rounded-ui--sync-margin-state window))))
 
 (defvar-local rounded-ui--org-views nil
   "Buffer modification tick paired with a table of decorated ranges by window.")
@@ -485,11 +490,12 @@ after the prefix fills both columns."
          (formats (gethash window rounded-ui--line-formats)))
     (when-let* (owned
                 (saved (rounded-ui--owned-margins window))
-                (widths (rounded-ui--margin-state-widths saved)))
-      (when (or (= (car widths) 2) (= (cdr widths) 2))
-        (rounded-ui--anchor-margins window saved))
+                (widths (rounded-ui--reservation-widths saved))
+                ((or (= (car widths) 2) (= (cdr widths) 2)))
+                (state (gethash window rounded-ui--side-margins)))
+      (rounded-ui--anchor-margins window state)
       (when (= (cdr widths) 2)
-        (rounded-ui--align-right-margin window saved)))
+        (rounded-ui--align-right-margin window state)))
     (when (or (and formats
                    (or (not (eq header-line-format (car formats)))
                        (not (eq mode-line-format (cdr formats)))))

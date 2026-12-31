@@ -990,7 +990,9 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
       (advice-remove fn #'rounded-ui--scroll)))
   (if rounded-ui-window-mode
       (progn
+        (add-to-list 'window-persistent-parameters '(rounded-ui-margins . t))
         (add-hook 'pre-redisplay-functions #'rounded-ui--org-edges 85)
+        (advice-add 'org-modern-indent--draw-block :around #'rounded-ui--org-draw-block)
         (add-hook 'pre-redisplay-functions #'rounded-ui--check-inline-layout 90)
         (add-hook 'window-state-change-hook #'rounded-ui--inline-sync 90)
         (add-hook 'enable-theme-functions #'rounded-ui--theme-changed 90)
@@ -1000,6 +1002,7 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
         (add-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
         (rounded-ui--inline-sync))
     (remove-hook 'pre-redisplay-functions #'rounded-ui--org-edges)
+    (advice-remove 'org-modern-indent--draw-block #'rounded-ui--org-draw-block)
     (remove-hook 'pre-redisplay-functions #'rounded-ui--check-inline-layout)
     (remove-hook 'window-state-change-hook #'rounded-ui--inline-sync)
     (remove-hook 'enable-theme-functions #'rounded-ui--theme-changed)
@@ -1007,6 +1010,8 @@ See `rounded-ui-mode' for minibuffers, popups and tabs."
     (advice-remove 'set-window-buffer #'rounded-ui--keep-margins)
     (advice-remove 'split-window #'rounded-ui--inherit-margins)
     (remove-variable-watcher 'rounded-ui-window-gap #'rounded-ui--gap-changed)
+    (setq window-persistent-parameters
+          (assq-delete-all 'rounded-ui-margins window-persistent-parameters))
     (rounded-ui--inline-clear)))
 
 ;;;###autoload

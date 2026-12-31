@@ -4,7 +4,8 @@ Add rounded corners to Emacs windows, tabs, the minibuffer and completion popups
 
 ![Rounded tabs, split windows and the active minibuffer](screenshots/reddit-minibuffer.png)
 
-The preview uses a custom dark palette. See the [theme gallery](#theme-gallery)
+The preview uses a custom dark palette. Marginalia adds command descriptions
+to the Fido Vertical candidates. See the [theme gallery](#theme-gallery)
 for the same layout in Modus and Solarized.
 
 ## Installation

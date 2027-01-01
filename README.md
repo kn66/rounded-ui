@@ -36,7 +36,8 @@ omit the other mode's line from `:config`.
 - **Minibuffer** — One border surrounds the input and candidates in Fido
   Vertical, Icomplete Vertical and Vertico. Echo area messages stay unchanged.
 - **Popups** — Corfu and company-box use their existing child frames.
-- **Tabs** — Run `M-x tab-bar-mode` to show the rounded tabs.
+- **Tabs** — Run `M-x tab-bar-mode` to show [rounded tabs](docs/usage.md#rounded-tabs).
+  Every tab has a thin outline and keeps your theme's text and background colors.
 
 ![Corfu candidates and documentation in adjacent child frames](screenshots/compact.png)
 
@@ -68,6 +69,12 @@ enabling `rounded-ui-window-mode`. Dimensions are in pixels.
 
 Set the first three options to `nil` for [automatic spacing](docs/usage.md#spacing).
 The popup radius stays below one character width.
+
+### Tabs
+
+Tabs have four rounded corners by default. Set
+`(setq rounded-ui-tab-corners 'top)` to round only the top corners.
+Window spacing is independent of this setting.
 
 ### Window outlines
 

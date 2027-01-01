@@ -1035,6 +1035,34 @@ Return the faces of the two rules."
         (should-not line-prefix)
         (should-not wrap-prefix)))))
 
+(ert-deftest rounded-ui-window-tab-padding ()
+  "Keep frame padding and split dividers when rounded tabs appear."
+  (skip-unless (rounded-ui-test--outline-display-p 65 18))
+  (rounded-ui-test--with-single-window
+    (let ((rounded-ui-window-gap (eval (car (get 'rounded-ui-window-gap 'standard-value)) t))
+          (enabled rounded-ui-mode)
+          (visible tab-bar-mode))
+      (unwind-protect
+          (progn
+            (split-window-right)
+            (tab-bar-mode -1)
+            (rounded-ui-mode 1)
+            (rounded-ui-window-mode 1)
+            (should (= 6 (frame-internal-border-width)))
+            (tab-bar-mode 1)
+            (rounded-ui-test--wait-for-layout)
+            (should (= 6 (frame-internal-border-width)))
+            (should (= 6 (window-right-divider-width)))
+            (rounded-ui-mode -1)
+            (should (= 6 (frame-internal-border-width)))
+            (rounded-ui-mode 1)
+            (should (= 6 (frame-internal-border-width)))
+            (tab-bar-mode -1)
+            (rounded-ui-test--wait-for-layout)
+            (should (= 6 (frame-internal-border-width))))
+        (tab-bar-mode (if visible 1 -1))
+        (rounded-ui-mode (if enabled 1 -1))))))
+
 (ert-deftest rounded-ui-window-gaps ()
   "Apply equal gaps, restore previous settings and preserve later edits."
   (skip-unless (rounded-ui-test--outline-display-p 65 18))

@@ -113,12 +113,23 @@ Run `M-x tab-bar-mode` to show or hide the tab bar. `rounded-ui-mode`
 rounds all tabs without changing the bar's visibility. Terminal frames
 keep their usual appearance.
 
-The corner radius is 35% of the frame's character height. The selected
-tab uses the background of `tab-bar-tab`. If it matches the tab bar, the
-mode tries the default background, then a subtle foreground tint.
-Inactive tabs use the background of `tab-bar-tab-inactive`. If it matches
-the bar or the selected tab, the mode uses a subtle tint to keep the
-tabs distinct.
+The default `rounded-ui-tab-corners` value is `all`, which rounds all four
+corners. Use `(setq rounded-ui-tab-corners 'top)` to keep the bottom
+corners square. Changing window spacing leaves the corner shape intact.
+With window outlines enabled and no frame padding, the window's top
+border forms the selected tab's bottom edge for either shape.
+
+The corner radius is 35% of the frame's character height. Tabs keep
+the theme's text and background colors from `tab-bar-tab` and
+`tab-bar-tab-inactive`.
+
+Every tab has a one-pixel outline. The selected tab uses the foreground
+of `rounded-ui-window-border-active`. All other tabs use the foreground
+of `rounded-ui-window-border-inactive`. Both [border colors](#colors)
+work even when `rounded-ui-window-mode` is off.
+
+While the minibuffer has focus, the selected tab uses the inactive
+window border color. Its text and background stay the same.
 
 ## Rounded windows
 

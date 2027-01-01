@@ -29,34 +29,23 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'color)
-(require 'svg)
 (require 'tab-bar)
 (require 'rounded-ui-render)
 
-(defun rounded-ui--tab-fill (bar)
-  "Return the selected tab color against the RGB background BAR."
-  (let* ((tab (color-name-to-rgb (face-background 'tab-bar-tab nil 'default)))
-         (background (if (equal tab bar)
-                         (color-name-to-rgb (face-background 'default))
-                       tab)))
-    (rounded-ui--rgb-hex
-     (if (equal background bar)
-         (color-blend
-          (color-name-to-rgb (face-foreground 'tab-bar-tab nil 'default))
-          bar 0.18)
-       background))))
-
-(defun rounded-ui--inactive-tab-fill (bar active)
-  "Keep the inactive color distinct from ACTIVE and the RGB background BAR."
-  (let* ((tab (color-name-to-rgb (face-background 'tab-bar-tab-inactive nil 'default)))
-         (fill (unless (equal tab bar) (rounded-ui--rgb-hex tab))))
-    (if (or (null fill) (equal fill active))
-        (rounded-ui--rgb-hex
-         (color-blend (color-name-to-rgb
-                       (face-foreground 'tab-bar-tab-inactive nil 'default))
-                      bar 0.09))
-      fill)))
+(defun rounded-ui--tab-style (active height radius joined)
+  "Return the label face and both caps for a tab of HEIGHT and RADIUS.
+Use the active border color for the ACTIVE tab unless the minibuffer has focus.
+When JOINED, use the window border as the bottom of the selected tab."
+  (let* ((frame (selected-frame))
+         (face (if active 'tab-bar-tab 'tab-bar-tab-inactive))
+         (focused (and active (not (window-minibuffer-p (frame-selected-window frame)))))
+         (fill (rounded-ui--svg-color (face-background face frame 'default) frame))
+         (stroke (rounded-ui--border-color frame focused))
+         (open (and active joined)))
+    (cons (if open
+              (list :box nil :overline stroke :background fill)
+            (list :box (list :line-width '(0 . -1) :color stroke) :background fill))
+          (rounded-ui--caps height radius fill 'tab-bar stroke open))))
 
 (defun rounded-ui--tab-item-p (item)
   "Return non-nil for a tab label in the tab bar keymap ITEM."
@@ -88,23 +77,22 @@
   "Round each tab in KEYMAP after Emacs has sized the tabs."
   (if (or rounded-ui--plain-tabs (not (rounded-ui--svg-supported-p)))
       keymap
-    (let* ((height (frame-char-height))
-           (radius (rounded-ui--auto-radius height))
-           (bar (color-name-to-rgb (face-background 'tab-bar nil 'default)))
-           (active (rounded-ui--tab-fill bar))
-           inactive caps)
+    (let* ((joined (and (bound-and-true-p rounded-ui-window-mode)
+                        (not (frame-parent))
+                        (zerop (frame-internal-border-width))))
+           (radius (rounded-ui--auto-radius (frame-char-height)))
+           (height (+ (frame-char-height) (if joined (max 0 (1- overline-margin)) 0)))
+           styles)
       (mapcar
        (lambda (item)
          (if (not (rounded-ui--tab-item-p item))
              item
-           (let* ((fill (if (eq (car item) 'current-tab) active
-                          (with-memoization inactive
-                            (rounded-ui--inactive-tab-fill bar active))))
-                  (ends (with-memoization (alist-get fill caps)
-                          (rounded-ui--caps height radius fill 'tab-bar)))
-                  (label (concat (car ends) (nth 2 item) (cdr ends))))
-             (add-face-text-property 1 (1- (length label))
-                                     `(:box nil :background ,fill) nil label)
+           (pcase-let* ((active (eq (car item) 'current-tab))
+                        (`(,face ,left . ,right)
+                         (with-memoization (alist-get active styles)
+                           (rounded-ui--tab-style active height radius joined)))
+                        (label (concat left (nth 2 item) right)))
+             (add-face-text-property 1 (1- (length label)) face nil label)
              `(,(car item) menu-item ,label . ,(nthcdr 3 item)))))
        keymap))))
 

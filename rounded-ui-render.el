@@ -103,6 +103,26 @@ Return COLOR unchanged if Emacs cannot resolve it."
      (format "#%02x%02x%02x" (ash red -8) (ash green -8) (ash blue -8)))
     (_ color)))
 
+(defface rounded-ui-window-border-active '((t :inherit minibuffer-prompt))
+  "Foreground color of selected window and tab borders."
+  :group 'rounded-ui)
+
+(defface rounded-ui-window-border-inactive '((t ()))
+  "Foreground color of unselected window and tab borders.
+If unspecified, mix 25% of the default foreground into the background."
+  :group 'rounded-ui)
+
+(defun rounded-ui--border-color (frame active)
+  "Return the border color for an ACTIVE or inactive tab or window on FRAME."
+  (if-let* ((fg (if active
+                    (face-foreground 'rounded-ui-window-border-active frame 'default)
+                  (face-foreground 'rounded-ui-window-border-inactive frame t))))
+      (rounded-ui--svg-color fg frame)
+    (rounded-ui--rgb-hex
+     (color-blend (color-name-to-rgb (face-foreground 'default frame) frame)
+                  (color-name-to-rgb (face-background 'default frame) frame)
+                  0.25))))
+
 (defun rounded-ui--inner-fringes (window)
   "Move WINDOW's fringes inside its margins and return the original settings."
   (pcase-let* ((fringes (window-fringes window))
@@ -113,26 +133,35 @@ Return COLOR unchanged if Emacs cannot resolve it."
 
 ;;; Border rendering
 
-(defun rounded-ui--cap (height radius fill face right &optional stroke top)
+(defcustom rounded-ui-tab-corners 'all
+  "Which corners to round on tab bar tabs."
+  :type '(choice (const :tag "All four corners" all)
+                 (const :tag "Top corners only" top))
+  :group 'rounded-ui)
+
+(defun rounded-ui--cap (height radius fill face right stroke &optional top)
   "Return a display string for a rounded end with color FILL on FACE.
 HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
-non-nil, or the left end otherwise.  With STROKE, join the window sides
-to the bottom border and draw a separator across the top.  TOP mirrors
-this outline vertically for a header line."
+non-nil, or the left end otherwise.  STROKE sets the outline color.
+TOP draws a header line or leaves the bottom of a tab open."
   (let ((svg (svg-create radius height))
-        (x (if right (- radius) 0)))
-    (if stroke
-        (let ((corner (- radius 0.5)))
-          (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))
-                         (* 2 corner) (+ height corner)
+        (x (if right (- radius) 0))
+        (corner (- radius 0.5)))
+    (if (eq face 'tab-bar)
+        (let ((square (eq rounded-ui-tab-corners 'top)))
+          (svg-rectangle svg (+ x 0.5) 0.5 (* 2 corner)
+                         (if square (+ height radius) (1- height))
                          :rx corner :ry corner :fill fill :stroke stroke)
-          (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke))
-      (svg-rectangle svg x 0 (* 2 radius) height
-                     :rx radius :ry radius :fill fill :stroke "none"))
+          (when (and square (not top))
+            (svg-rectangle svg 0 (1- height) radius 1 :fill stroke)))
+      (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))
+                     (* 2 corner) (+ height corner)
+                     :rx corner :ry corner :fill fill :stroke stroke)
+      (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke))
     (propertize " " 'face face
                 'display (svg-image svg :ascent 'center :scale 1))))
 
-(defun rounded-ui--caps (height radius fill face &optional stroke top)
+(defun rounded-ui--caps (height radius fill face stroke &optional top)
   "Return the (LEFT . RIGHT) pair of rounded ends for a tab, header or mode line.
 Pass HEIGHT, RADIUS, FILL, FACE, STROKE and TOP to `rounded-ui--cap'."
   (cons (rounded-ui--cap height radius fill face nil stroke top)

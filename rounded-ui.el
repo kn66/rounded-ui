@@ -1042,8 +1042,6 @@ See `rounded-ui-window-mode' for regular and side window outlines."
     (remove-hook 'minibuffer-exit-hook #'rounded-ui--exit)
     (advice-remove 'fit-frame-to-buffer-1 #'rounded-ui--before-frame-fit))
   (rounded-ui--set-tab-advice rounded-ui-mode)
-  (when (and rounded-ui-window-mode (eq rounded-ui-window-gap 'auto))
-    (rounded-ui--inline-sync))
   (force-mode-line-update t)
   (rounded-ui--sync))
 

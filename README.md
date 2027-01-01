@@ -80,7 +80,7 @@ have four rounded corners when separated by padding or used on their own.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `rounded-ui-window-gap` | `auto` | 6px gaps, with no frame padding when rounded tabs are visible. Set a pixel width or `nil` to keep existing settings. |
+| `rounded-ui-window-gap` | `6` | Frame padding and window gaps in pixels, or `nil` to keep existing settings |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
 | `rounded-ui-header-line-radius` | `8` | Header line radius, capped at half its height |
 | `rounded-ui-mode-line-radius` | `8` | Mode line radius, capped at half its height |

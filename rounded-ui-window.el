@@ -36,14 +36,11 @@
 
 ;;; Window outlines
 
-(defcustom rounded-ui-window-gap 'auto
+(defcustom rounded-ui-window-gap 6
   "Space around the frame interior and between windows, in pixels.
-With `auto', use six pixels but remove frame padding when rounded
-tabs are visible.  A number sets both padding and divider widths.
 Set to nil to preserve the existing internal border and dividers.
 The bottom divider also separates the last window from the minibuffer."
-  :type '(choice (const :tag "Join rounded tabs to windows" auto)
-                 (const :tag "Keep existing spacing" nil) natnum)
+  :type '(choice (const :tag "Keep existing spacing" nil) natnum)
   :group 'rounded-ui)
 
 (defcustom rounded-ui-window-radius 12
@@ -847,20 +844,6 @@ SELECTED indicates the frame's selected window."
 (defvar rounded-ui--gaps (make-hash-table :test 'eq :weakness 'key)
   "Frame to (GAP BACKGROUND SAVED-WIDTHS SAVED-COLORS).")
 
-(defun rounded-ui--frame-gap (frame)
-  "Return (PADDING . DIVIDER) for FRAME, or nil to keep existing widths."
-  (pcase rounded-ui-window-gap
-    ('nil nil)
-    ('auto (if (and (bound-and-true-p rounded-ui-mode)
-                    (> (or (frame-parameter frame 'tab-bar-lines) 0) 0))
-               '(0 . 6)
-             '(6 . 6)))
-    (width (cons width width))))
-
-(defun rounded-ui--gap-width (gap param)
-  "Return the width in GAP for frame parameter PARAM."
-  (if (eq param 'internal-border-width) (car gap) (cdr gap)))
-
 (defun rounded-ui--restore-gap-colors (frame bg colors)
   "Restore saved COLORS on FRAME where the face still matches BG."
   (pcase-dolist (`(,face ,attribute ,original) colors)
@@ -873,7 +856,7 @@ SELECTED indicates the frame's selected window."
   (when (frame-live-p frame)
     (pcase-let ((`(,gap ,bg ,widths ,colors) state))
       (pcase-dolist (`(,param . ,original) widths)
-        (when (equal (frame-parameter frame param) (rounded-ui--gap-width gap param))
+        (when (equal (frame-parameter frame param) gap)
           (set-frame-parameter frame param original)))
       (rounded-ui--restore-gap-colors frame bg colors))))
 
@@ -882,7 +865,7 @@ SELECTED indicates the frame's selected window."
 With REFRESH-COLORS, reapply faces even if BG has not changed."
   (pcase-let* ((old (gethash frame rounded-ui--gaps))
                (`(,previous ,background ,widths ,colors) old)
-               (gap (and bg (rounded-ui--frame-gap frame)))
+               (gap (and bg rounded-ui-window-gap))
                (update-colors (or refresh-colors (not (equal bg background)))))
     (cond
      ((null gap)
@@ -893,10 +876,9 @@ With REFRESH-COLORS, reapply faces even if BG has not changed."
         (dolist (param '(internal-border-width right-divider-width bottom-divider-width))
           (push (cons param (frame-parameter frame param)) widths)))
       (unless (equal gap previous)
-        (pcase-dolist (`(,param . ,_) widths)
-          (when (or (null old) (equal (frame-parameter frame param)
-                                      (rounded-ui--gap-width previous param)))
-            (set-frame-parameter frame param (rounded-ui--gap-width gap param)))))
+        (dolist (entry widths)
+          (when (or (null old) (equal (frame-parameter frame (car entry)) previous))
+            (set-frame-parameter frame (car entry) gap))))
       (when update-colors
         (rounded-ui--restore-gap-colors frame background colors)
         (setq colors nil)

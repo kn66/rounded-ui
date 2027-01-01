@@ -190,15 +190,10 @@ Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
 different character width or right margin width, or belongs to a popup.
 
-The default `rounded-ui-window-gap` setting, `auto`, keeps 6 pixels
-between windows and above the minibuffer. Frame padding is also 6 pixels
-unless rounded tabs are visible. In that case, all four sides of the
-frame lose their padding so the tabs meet the windows.
-
-Set `(setq rounded-ui-window-gap 6)` to keep the same spacing with or
-without tabs. Any nonnegative integer sets both frame padding and divider
-widths in pixels. The internal border and dividers match the frame
-background. The next redisplay updates
+The mode leaves 6 pixels of space inside all four edges of the frame,
+between windows and above the minibuffer. The internal border and window
+dividers match the frame background. Change the gap while the mode is
+active with `(setq rounded-ui-window-gap 4)`. The next redisplay updates
 the spacing and mode lines together. Set the gap to `nil` to restore
 the border and divider settings. Disabling the mode also restores the
 widths and colors it still controls. Window outlines use no child frames

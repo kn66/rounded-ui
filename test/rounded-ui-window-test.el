@@ -585,6 +585,32 @@ Return the faces of the two rules."
         (rounded-ui-window-mode -1)
         (should (equal (window-margins) margins))))))
 
+(ert-deftest rounded-ui-window-tab-margins ()
+  "Keep border columns and a pre-existing margin when returning to a tab."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (let ((tabs (frame-parameter nil 'tabs))
+          (tab-bar-show nil)
+          (tab-bar-new-tab-choice t))
+      (unwind-protect
+          (with-temp-buffer
+            (tab-bar-tabs-set nil)
+            (switch-to-buffer (current-buffer))
+            (set-window-margins nil 1 nil)
+            (rounded-ui-window-mode 1)
+            (tab-bar-new-tab)
+            (with-temp-buffer
+              (switch-to-buffer (current-buffer))
+              (rounded-ui-test--wait-for-layout)
+              (should (equal (window-margins) '(1 . 1)))
+              (tab-bar-select-tab 1))
+            (rounded-ui-test--wait-for-layout)
+            (should (equal (window-margins) '(2 . 1)))
+            (should line-prefix)
+            (rounded-ui-window-mode -1)
+            (should (equal (window-margins) '(1 . nil))))
+        (tab-bar-tabs-set tabs)))))
+
 (ert-deftest rounded-ui-window-buffer-margin-ownership ()
   "Preserve the new buffer's margins even when they match reserved columns."
   (skip-unless (rounded-ui-test--outline-display-p 50))
@@ -1179,6 +1205,30 @@ Return the faces of the two rules."
               (dolist (x (list 1 (- (window-pixel-width) 2)))
                 (let ((image (posn-image (posn-at-x-y x y nil t))))
                   (should (eq (plist-get (cdr image) :type) 'svg)))))))))))
+
+(ert-deftest rounded-ui-lines-after-visual-bell ()
+  "Refresh both line backgrounds when a visual bell restores their faces."
+  (skip-unless (rounded-ui-test--outline-display-p 50))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format '("Mode") header-line-format '("Header"))
+      (let* ((frame (selected-frame))
+             (faces '(header-line-active mode-line-active))
+             (saved (mapcar (lambda (face) (face-attribute face :background frame)) faces)))
+        (unwind-protect
+            (progn
+              (dolist (face faces) (set-face-background face "#eeeeee" frame))
+              (rounded-ui-window-mode 1)
+              (rounded-ui-test--wait-for-layout)
+              (dolist (face faces) (set-face-background face "#111111" frame))
+              (rounded-ui-test--wait-for-layout)
+              (dolist (param '(header-line-format mode-line-format))
+                (let* ((text (format-mode-line (window-parameter nil param) t))
+                       (gap (get-text-property (- (length text) 2) 'face text)))
+                  (should (equal (plist-get (car gap) :background) "#111111")))))
+          (cl-mapc (lambda (face bg) (set-face-attribute face frame :background bg))
+                   faces saved))))))
 
 (ert-deftest rounded-ui-multi-face-lines ()
   "Preserve distinct faces within one evaluated mode or header line field."

@@ -91,7 +91,8 @@ If unspecified, mix 25% of the default foreground into the background."
     (face-foreground 'rounded-ui--inactive-outline frame)))
 
 (defvar rounded-ui--inline-lines (make-hash-table :test 'eq :weakness 'key)
-  "Window to installed (PARAMETER KEY FORMAT) records.")
+  "Window to installed (PARAMETER KEY FORMAT FACE BACKGROUND) records.
+FACE and BACKGROUND are nil for edges without a line of text.")
 
 (defface rounded-ui-window-side '((t :inherit rounded-ui--inactive-outline))
   "Thin vertical rules in margins."
@@ -483,7 +484,7 @@ after the prefix fills both columns."
              signs)))
 
 (defun rounded-ui--check-inline-layout (window)
-  "Request layout when WINDOW's line formats or prefix ownership changes."
+  "Request layout when WINDOW's line formats, colors or prefixes change."
   (setq rounded-ui--last-fit nil rounded-ui--scroll-window nil)
   (let* ((entry (gethash (current-buffer) rounded-ui--inline-prefixes))
          (owned (and entry (eq line-prefix (nth 1 entry))))
@@ -499,6 +500,13 @@ after the prefix fills both columns."
     (when (or (and formats
                    (or (not (eq header-line-format (car formats)))
                        (not (eq mode-line-format (cdr formats)))))
+              ;; A visual bell can restore the face after layout has
+              ;; captured its temporary background for the caps and gap.
+              (cl-loop for (_ _ _ face background) in (gethash window rounded-ui--inline-lines)
+                       thereis (and face
+                                    (not (equal background
+                                                (face-background face (window-frame window)
+                                                                 'default)))))
               (if entry
                   (or (not owned) (not wrap-prefix))
                 (and (not line-prefix)
@@ -534,9 +542,8 @@ SELECTED is non-nil for the frame's selected window."
                                       (window-mode-line-height window)))))
          (radius (min max-radius (/ height 2))))
     (when (and (> radius 0) (>= width (+ (* 2 radius) char-width)))
-      (list width char-width height radius bg
-            (rounded-ui--svg-color (face-background face frame 'default) frame)
-            border standard param face))))
+      (list face (face-background face frame 'default)
+            width char-width height radius bg border standard param))))
 
 (defun rounded-ui--capsule-text (text &optional face pieces)
   "Escape percents in TEXT and apply FACE.
@@ -678,11 +685,14 @@ Use the COLUMNS limit only for lines wider than the entire window."
        (clrhash rounded-ui--inline-cache))
      ,@body))
 
-(defun rounded-ui--capsule (width char-width height radius bg fill stroke standard param base)
+(defun rounded-ui--capsule (frame base background width char-width height
+                                  radius bg stroke standard param)
   "Fit live text from PARAM with BASE face between two caps in WIDTH pixels.
-CHAR-WIDTH bounds the text.  HEIGHT, RADIUS, BG and FILL describe the caps.
-STROKE colors the outline.  STANDARD uses FILL for all field backgrounds."
-  (let* ((key (list 'caps param height radius bg fill stroke))
+CHAR-WIDTH bounds the text.  HEIGHT, RADIUS, BG and BACKGROUND describe
+the caps on FRAME.  STROKE colors the outline.  STANDARD uses BACKGROUND
+for all fields."
+  (let* ((fill (rounded-ui--svg-color background frame))
+         (key (list 'caps param height radius bg fill stroke))
          (rules (list :overline nil :underline nil
                       :box (list :line-width '(0 . -1) :color stroke)))
          (body (cl-list* :background fill rules))
@@ -770,12 +780,13 @@ SELECTED indicates the frame's selected window.  SIDE marks a side window."
          ((and owned (equal (cadr entry) key)) (push entry entries))
          (t
           (let ((format (if value
-                            (apply #'rounded-ui--capsule args)
+                            (apply #'rounded-ui--capsule (window-frame window) args)
                           (rounded-ui--inline-format param args))))
             (when bar
               (setq format (rounded-ui--pad-scroll-bar format bar pixels bg)))
             (set-window-parameter window param format)
-            (push (list param key format) entries))))))
+            (push (list param key format (and value (car args))
+                        (and value (cadr args))) entries))))))
     (puthash window formats rounded-ui--line-formats)
     (if entries (puthash window entries rounded-ui--inline-lines)
       (remhash window rounded-ui--inline-lines))))
@@ -889,7 +900,7 @@ With REFRESH-COLORS, reapply gap colors after a theme change."
   (setq rounded-ui--last-fit nil rounded-ui--scroll-window nil)
   (maphash (lambda (window entries)
              (when (windowp window)
-               (pcase-dolist (`(,param ,_ ,format) entries)
+               (pcase-dolist (`(,param ,_ ,format . ,_) entries)
                  (when (eq format (window-parameter window param))
                    (set-window-parameter window param nil)))))
            rounded-ui--inline-lines)

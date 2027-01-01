@@ -325,7 +325,10 @@ Allow extra wrapping only when the original text fit within HEIGHT."
              (width (frame-text-width (window-frame window))))
         (when (<= (cdr (window-text-pixel-size window nil end width (1+ height)))
                   height)
-          (cdr (window-text-pixel-size window nil end nil nil 'header-line)))))))
+          ;; At body width a truncated final candidate can count as an
+          ;; extra row when a neighboring popup takes the margin space.
+          (cdr (window-text-pixel-size window nil end (and truncate-lines width)
+                                       nil 'header-line)))))))
 
 (defun rounded-ui--fit (window state edge-height &optional candidates)
   "Grow the popup containing WINDOW if its text fills the available height.

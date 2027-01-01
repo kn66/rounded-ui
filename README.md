@@ -72,10 +72,9 @@ The popup radius stays below one character width.
 
 ### Tabs
 
-Tabs have four rounded corners by default. Use
-`(setq rounded-ui-tab-corners 'top)` to round only the top corners.
-When tabs touch a rounded window, its top border also serves as the
-selected tab's bottom edge.
+When tabs touch a rounded window, only their top corners are rounded.
+The window's top border forms the selected tab's bottom edge. Tabs
+have four rounded corners when separated by padding or used on their own.
 
 ### Window outlines
 

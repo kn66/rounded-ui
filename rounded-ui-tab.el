@@ -35,7 +35,8 @@
 (defun rounded-ui--tab-style (active height radius joined)
   "Return the label face and both caps for a tab of HEIGHT and RADIUS.
 Outline the ACTIVE tab and any inactive tab that blends into the bar.
-When JOINED, use the window border as the bottom of the selected tab."
+When JOINED, square both lower corners and share the selected tab's
+bottom edge with the window."
   (let* ((frame (selected-frame))
          (face (if active 'tab-bar-tab 'tab-bar-tab-inactive))
          (focused (and active (not (window-minibuffer-p (frame-selected-window frame)))))
@@ -49,7 +50,8 @@ When JOINED, use the window border as the bottom of the selected tab."
     (cons (if open
               (list :box nil :overline stroke :background fill)
             (list :box box :background fill))
-          (rounded-ui--caps height radius fill 'tab-bar stroke open))))
+          (rounded-ui--caps height radius fill 'tab-bar stroke
+                            (and joined (if active 'open 'closed))))))
 
 (defun rounded-ui--tab-item-p (item)
   "Return non-nil for a tab label in the tab bar keymap ITEM."

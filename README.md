@@ -70,11 +70,18 @@ enabling `rounded-ui-window-mode`. Dimensions are in pixels.
 Set the first three options to `nil` for [automatic spacing](docs/usage.md#spacing).
 The popup radius stays below one character width.
 
+### Tabs
+
+Tabs have four rounded corners by default. Use
+`(setq rounded-ui-tab-corners 'top)` to round only the top corners.
+When tabs touch a rounded window, its top border also serves as the
+selected tab's bottom edge.
+
 ### Window outlines
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `rounded-ui-window-gap` | `6` | Frame padding and window gaps in pixels, or `nil` to keep existing settings |
+| `rounded-ui-window-gap` | `auto` | 6px gaps, with no frame padding when rounded tabs are visible. Set a pixel width or `nil` to keep existing settings. |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
 | `rounded-ui-header-line-radius` | `8` | Header line radius, capped at half its height |
 | `rounded-ui-mode-line-radius` | `8` | Mode line radius, capped at half its height |

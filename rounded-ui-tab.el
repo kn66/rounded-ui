@@ -32,9 +32,10 @@
 (require 'tab-bar)
 (require 'rounded-ui-render)
 
-(defun rounded-ui--tab-style (active height radius)
+(defun rounded-ui--tab-style (active height radius joined)
   "Return the label face and both caps for a tab of HEIGHT and RADIUS.
-Outline the ACTIVE tab and any inactive tab that blends into the bar."
+Outline the ACTIVE tab and any inactive tab that blends into the bar.
+When JOINED, use the window border as the bottom of the selected tab."
   (let* ((frame (selected-frame))
          (face (if active 'tab-bar-tab 'tab-bar-tab-inactive))
          (fill (rounded-ui--svg-color (face-background face frame 'default) frame))
@@ -42,9 +43,12 @@ Outline the ACTIVE tab and any inactive tab that blends into the bar."
                            (equal fill (rounded-ui--svg-color
                                         (face-background 'tab-bar frame 'default) frame)))
                    (rounded-ui--border-color frame active)))
-         (box (and stroke (list :line-width '(0 . -1) :color stroke))))
-    (cons (list :box box :background fill)
-          (rounded-ui--caps height radius fill 'tab-bar stroke))))
+         (open (and active joined))
+         (box (and stroke (not open) (list :line-width '(0 . -1) :color stroke))))
+    (cons (if open
+              (list :box nil :overline stroke :background fill)
+            (list :box box :background fill))
+          (rounded-ui--caps height radius fill 'tab-bar stroke open))))
 
 (defun rounded-ui--tab-item-p (item)
   "Return non-nil for a tab label in the tab bar keymap ITEM."
@@ -76,8 +80,11 @@ Outline the ACTIVE tab and any inactive tab that blends into the bar."
   "Round each tab in KEYMAP after Emacs has sized the tabs."
   (if (or rounded-ui--plain-tabs (not (rounded-ui--svg-supported-p)))
       keymap
-    (let* ((height (frame-char-height))
-           (radius (rounded-ui--auto-radius height))
+    (let* ((joined (and (bound-and-true-p rounded-ui-window-mode)
+                        (not (frame-parent))
+                        (zerop (frame-internal-border-width))))
+           (radius (rounded-ui--auto-radius (frame-char-height)))
+           (height (+ (frame-char-height) (if joined (max 0 (1- overline-margin)) 0)))
            styles)
       (mapcar
        (lambda (item)
@@ -86,7 +93,7 @@ Outline the ACTIVE tab and any inactive tab that blends into the bar."
            (pcase-let* ((active (eq (car item) 'current-tab))
                         (`(,face ,left . ,right)
                          (with-memoization (alist-get active styles)
-                           (rounded-ui--tab-style active height radius)))
+                           (rounded-ui--tab-style active height radius joined)))
                         (label (concat left (nth 2 item) right)))
              (add-face-text-property 1 (1- (length label)) face nil label)
              `(,(car item) menu-item ,label . ,(nthcdr 3 item)))))

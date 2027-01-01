@@ -113,7 +113,10 @@ Run `M-x tab-bar-mode` to show or hide the tab bar. `rounded-ui-mode`
 rounds all tabs without changing the bar's visibility. Terminal frames
 keep their usual appearance.
 
-The corner radius is 35% of the frame's character height. The tabs keep
+By default, `rounded-ui-tab-corners` is `all`, which rounds all four
+corners. To keep the bottom corners square, use
+`(setq rounded-ui-tab-corners 'top)`. The corner radius is 35% of the
+frame's character height. The tabs keep
 the theme's text and background colors from `tab-bar-tab` and
 `tab-bar-tab-inactive`.
 
@@ -122,6 +125,10 @@ The selected tab has a one-pixel outline in the foreground color of
 when its background matches `tab-bar`. It uses
 `rounded-ui-window-border-inactive`. Both [border colors](#colors) work
 even when `rounded-ui-window-mode` is off.
+
+With window outlines enabled and no frame padding, the window's top
+border forms the selected tab's bottom edge. If you add padding or
+disable window outlines, the selected tab draws its own bottom edge.
 
 ## Rounded windows
 
@@ -182,10 +189,15 @@ Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
 different character width or right margin width, or belongs to a popup.
 
-The mode leaves 6 pixels of space inside all four edges of the frame,
-between windows and above the minibuffer. The internal border and window
-dividers match the frame background. Change the gap while the mode is
-active with `(setq rounded-ui-window-gap 4)`. The next redisplay updates
+The default `rounded-ui-window-gap` setting, `auto`, keeps 6 pixels
+between windows and above the minibuffer. Frame padding is also 6 pixels
+unless rounded tabs are visible. In that case, all four sides of the
+frame lose their padding so the tabs meet the windows.
+
+Set `(setq rounded-ui-window-gap 6)` to keep the same spacing with or
+without tabs. Any nonnegative integer sets both frame padding and divider
+widths in pixels. The internal border and dividers match the frame
+background. The next redisplay updates
 the spacing and mode lines together. Set the gap to `nil` to restore
 the border and divider settings. Disabling the mode also restores the
 widths and colors it still controls. Window outlines use no child frames

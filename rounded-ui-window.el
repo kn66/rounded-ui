@@ -118,8 +118,9 @@ WIDTHS holds the installed (LEFT . RIGHT) pair."
 (cl-defstruct rounded-ui--margin-state
   "Overlays for one window displaying RESERVATION.
 ANCHOR keeps the first sign after the prefix.  SIGNS maps source
-overlays to this window's right margin signs."
-  reservation anchor signs)
+overlays to this window's right margin signs.  AGENT-PREFIXES holds the
+visible agent-shell indent overlays in buffer order."
+  reservation anchor signs agent-prefixes)
 
 (cl-defstruct rounded-ui--sign
   "MARK displays PREFIX with TEXT in place of the first space in BASE.
@@ -131,6 +132,7 @@ SEEN records whether the source still qualifies in this redisplay."
 
 (defun rounded-ui--clear-margin-overlays (saved)
   "Remove temporary overlays from SAVED when its window changes."
+  (mapc #'delete-overlay (rounded-ui--margin-state-agent-prefixes saved))
   (when-let* ((anchor (rounded-ui--margin-state-anchor saved)))
     (delete-overlay anchor))
   (when-let* ((signs (rounded-ui--margin-state-signs saved)))
@@ -462,6 +464,7 @@ after the prefix fills both columns."
         (let* ((sign (with-memoization (gethash ov signs)
                        (let ((mark (make-overlay pos (1+ pos))))
                          (overlay-put mark 'window window)
+                         (overlay-put mark 'rounded-ui-prefix t)
                          (make-rounded-ui--sign :mark mark))))
                (mark (rounded-ui--sign-mark sign)))
           (setf (rounded-ui--sign-seen sign) t)
@@ -483,6 +486,60 @@ after the prefix fills both columns."
                  (remhash source signs)))
              signs)))
 
+(defun rounded-ui--agent-prefix (pos prop sources)
+  "Compose the visible string PROP from SOURCES or text at POS with our rules."
+  (let ((prefix (or (cl-loop for ov in sources thereis (overlay-get ov prop))
+                    (get-text-property pos prop))))
+    (when (stringp prefix) (concat line-prefix prefix))))
+
+(defun rounded-ui--agent-prefixes (window state)
+  "Compose visible agent-shell indents with the margin rules in WINDOW.
+Reuse STATE's window-specific overlays without editing the transcript."
+  (let* ((start (max (point-min) (window-start window)))
+         (end (min (point-max) (or (window-end window t) start)))
+         (available (rounded-ui--margin-state-agent-prefixes state))
+         bounds used)
+    ;; Chat labels can change without modifying the text.  Ignore our own
+    ;; boundaries so an old indentation run can merge with its neighbors.
+    (dolist (ov (overlays-in start end))
+      (when (and (not (overlay-get ov 'rounded-ui-prefix))
+                 (eq (or (overlay-get ov 'window) window) window)
+                 (or (overlay-get ov 'line-prefix) (overlay-get ov 'wrap-prefix)))
+        (push (overlay-start ov) bounds)
+        (push (overlay-end ov) bounds)))
+    (setq bounds (sort bounds #'<))
+    (while (< start end)
+      (while (and bounds (<= (car bounds) start)) (pop bounds))
+      (let* ((limit (min end (or (car bounds) end)))
+             (next (min (next-single-property-change start 'line-prefix nil limit)
+                        (next-single-property-change start 'wrap-prefix nil limit)))
+             (sources (cl-remove-if
+                       (lambda (ov)
+                         (or (overlay-get ov 'rounded-ui-prefix)
+                             (not (eq (or (overlay-get ov 'window) window) window))))
+                       (overlays-at start t)))
+             (line (rounded-ui--agent-prefix start 'line-prefix sources))
+             (wrap (rounded-ui--agent-prefix start 'wrap-prefix sources)))
+        (when (or line wrap)
+          (let ((mark (or (pop available)
+                          (let ((ov (make-overlay start next)))
+                            (overlay-put ov 'window window)
+                            (overlay-put ov 'rounded-ui-prefix t)
+                            ;; The chat label overlays have priority 100.
+                            (overlay-put ov 'priority 101)
+                            ov))))
+            (unless (and (eq (overlay-buffer mark) (current-buffer))
+                         (= start (overlay-start mark)) (= next (overlay-end mark)))
+              (move-overlay mark start next (current-buffer)))
+            (unless (equal-including-properties line (overlay-get mark 'line-prefix))
+              (overlay-put mark 'line-prefix line))
+            (unless (equal-including-properties wrap (overlay-get mark 'wrap-prefix))
+              (overlay-put mark 'wrap-prefix wrap))
+            (push mark used)))
+        (setq start next)))
+    (mapc #'delete-overlay available)
+    (setf (rounded-ui--margin-state-agent-prefixes state) (nreverse used))))
+
 (defun rounded-ui--check-inline-layout (window)
   "Request layout when WINDOW's line formats, colors or prefixes change."
   (setq rounded-ui--last-fit nil rounded-ui--scroll-window nil)
@@ -492,9 +549,14 @@ after the prefix fills both columns."
     (when-let* (owned
                 (saved (rounded-ui--owned-margins window))
                 (widths (rounded-ui--reservation-widths saved))
-                ((or (= (car widths) 2) (= (cdr widths) 2)))
                 (state (gethash window rounded-ui--side-margins)))
-      (rounded-ui--anchor-margins window state)
+      (if (derived-mode-p 'agent-shell-mode)
+          (rounded-ui--agent-prefixes window state)
+        (when (rounded-ui--margin-state-agent-prefixes state)
+          (mapc #'delete-overlay
+                (cl-shiftf (rounded-ui--margin-state-agent-prefixes state) nil))))
+      (when (or (= (car widths) 2) (= (cdr widths) 2))
+        (rounded-ui--anchor-margins window state))
       (when (= (cdr widths) 2)
         (rounded-ui--align-right-margin window state)))
     (when (or (and formats

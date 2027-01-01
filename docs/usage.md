@@ -170,6 +170,11 @@ The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
 only when that is also empty. In Org buffers, the sides follow the
 indentation from `org-indent-mode` and the block markers from `org-modern`
 and `org-modern-indent`.
+
+In `agent-shell-mode`, the borders follow indented messages, prompts and
+wrapped lines. Rounded UI adds window-specific overlays to visible text
+and leaves the transcript and chat overlays unchanged.
+
 Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
 different character width or right margin width, or belongs to a popup.

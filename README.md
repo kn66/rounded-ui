@@ -37,7 +37,7 @@ omit the other mode's line from `:config`.
   Vertical, Icomplete Vertical and Vertico. Echo area messages stay unchanged.
 - **Popups** — Corfu and company-box use their existing child frames.
 - **Tabs** — Run `M-x tab-bar-mode` to show [rounded tabs](docs/usage.md#rounded-tabs).
-  A thin outline marks the selected tab while preserving your theme's colors.
+  Every tab has a thin outline and keeps your theme's text and background colors.
 
 ![Corfu candidates and documentation in adjacent child frames](screenshots/compact.png)
 

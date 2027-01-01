@@ -34,21 +34,17 @@
 
 (defun rounded-ui--tab-style (active height radius joined)
   "Return the label face and both caps for a tab of HEIGHT and RADIUS.
-Outline the ACTIVE tab and any inactive tab that blends into the bar.
+Use the active border color for the ACTIVE tab unless the minibuffer has focus.
 When JOINED, use the window border as the bottom of the selected tab."
   (let* ((frame (selected-frame))
          (face (if active 'tab-bar-tab 'tab-bar-tab-inactive))
          (focused (and active (not (window-minibuffer-p (frame-selected-window frame)))))
          (fill (rounded-ui--svg-color (face-background face frame 'default) frame))
-         (stroke (when (or active
-                           (equal fill (rounded-ui--svg-color
-                                        (face-background 'tab-bar frame 'default) frame)))
-                   (rounded-ui--border-color frame focused)))
-         (open (and active joined))
-         (box (and stroke (not open) (list :line-width '(0 . -1) :color stroke))))
+         (stroke (rounded-ui--border-color frame focused))
+         (open (and active joined)))
     (cons (if open
               (list :box nil :overline stroke :background fill)
-            (list :box box :background fill))
+            (list :box (list :line-width '(0 . -1) :color stroke) :background fill))
           (rounded-ui--caps height radius fill 'tab-bar stroke open))))
 
 (defun rounded-ui--tab-item-p (item)

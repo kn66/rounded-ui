@@ -123,11 +123,10 @@ The corner radius is 35% of the frame's character height. Tabs keep
 the theme's text and background colors from `tab-bar-tab` and
 `tab-bar-tab-inactive`.
 
-The selected tab has a one-pixel outline in the foreground color of
-`rounded-ui-window-border-active`. An inactive tab gets an outline only
-when its background matches `tab-bar`. It uses
-`rounded-ui-window-border-inactive`. Both [border colors](#colors) work
-even when `rounded-ui-window-mode` is off.
+Every tab has a one-pixel outline. The selected tab uses the foreground
+of `rounded-ui-window-border-active`. All other tabs use the foreground
+of `rounded-ui-window-border-inactive`. Both [border colors](#colors)
+work even when `rounded-ui-window-mode` is off.
 
 While the minibuffer has focus, the selected tab uses the inactive
 window border color. Its text and background stay the same.

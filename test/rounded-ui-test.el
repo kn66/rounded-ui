@@ -193,7 +193,7 @@
       (rounded-ui-mode (if enabled 1 -1)))))
 
 (ert-deftest rounded-ui-tab-theme-colors ()
-  "Keep theme fills and distinguish tabs by outline even with equal fills."
+  "Keep theme fills and outline every tab regardless of the bar color."
   (skip-unless (rounded-ui-test--svg-display-p))
   (let* ((enabled rounded-ui-mode)
          (frame (selected-frame))
@@ -222,11 +222,11 @@
                           (let* ((image (get-text-property i 'display label))
                                  (svg (plist-get (cdr image) :data)))
                             (should (string-search fill svg))
-                            (when stroke (should (string-search stroke svg))))))))
+                            (should (string-search stroke svg)))))))
             (check 'current-tab "#000000" "#55aaff")
             (check 'tab-2 "#000000" "#555555")
             (set-face-background 'tab-bar "#333333" frame)
-            (check 'tab-2 "#000000" nil)
+            (check 'tab-2 "#000000" "#555555")
             (check 'current-tab "#000000" "#55aaff")))
       (pcase-dolist (`(,face ,attr ,value) saved)
         (set-face-attribute face frame attr value))

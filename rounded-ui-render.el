@@ -139,31 +139,29 @@ If unspecified, mix 25% of the default foreground into the background."
                  (const :tag "Top corners only" top))
   :group 'rounded-ui)
 
-(defun rounded-ui--cap (height radius fill face right &optional stroke top)
+(defun rounded-ui--cap (height radius fill face right stroke &optional top)
   "Return a display string for a rounded end with color FILL on FACE.
 HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
 non-nil, or the left end otherwise.  STROKE sets the outline color.
 TOP draws a header line or leaves the bottom of a tab open."
   (let ((svg (svg-create radius height))
-        (x (if right (- radius) 0)))
+        (x (if right (- radius) 0))
+        (corner (- radius 0.5)))
     (if (eq face 'tab-bar)
-        (let* ((square (eq rounded-ui-tab-corners 'top))
-               (inset (if stroke 0.5 0))
-               (corner (- radius inset)))
-          (svg-rectangle svg (+ x inset) inset (* 2 corner)
-                         (if square (+ height radius) (- height (* 2 inset)))
-                         :rx corner :ry corner :fill fill :stroke (or stroke "none"))
-          (when (and square stroke (not top))
+        (let ((square (eq rounded-ui-tab-corners 'top)))
+          (svg-rectangle svg (+ x 0.5) 0.5 (* 2 corner)
+                         (if square (+ height radius) (1- height))
+                         :rx corner :ry corner :fill fill :stroke stroke)
+          (when (and square (not top))
             (svg-rectangle svg 0 (1- height) radius 1 :fill stroke)))
-      (let ((corner (- radius 0.5)))
-        (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))
-                       (* 2 corner) (+ height corner)
-                       :rx corner :ry corner :fill fill :stroke stroke)
-        (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke)))
+      (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))
+                     (* 2 corner) (+ height corner)
+                     :rx corner :ry corner :fill fill :stroke stroke)
+      (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke))
     (propertize " " 'face face
                 'display (svg-image svg :ascent 'center :scale 1))))
 
-(defun rounded-ui--caps (height radius fill face &optional stroke top)
+(defun rounded-ui--caps (height radius fill face stroke &optional top)
   "Return the (LEFT . RIGHT) pair of rounded ends for a tab, header or mode line.
 Pass HEIGHT, RADIUS, FILL, FACE, STROKE and TOP to `rounded-ui--cap'."
   (cons (rounded-ui--cap height radius fill face nil stroke top)

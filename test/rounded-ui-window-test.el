@@ -89,7 +89,7 @@ Restore the window layout before restoring the original mode setting."
             (rounded-ui--line-formats (make-hash-table)))
         (cl-letf (((window-parameter window 'header-line-format) nil)
                   ((window-parameter window 'mode-line-format) nil))
-          (rounded-ui--inline-window window "#111111" t nil)
+          (rounded-ui--inline-window window "#111111" t)
           (should (= 2 (hash-table-count rounded-ui--inline-cache)))
           (dotimes (i 62) (puthash i t rounded-ui--inline-cache))
           ;; Reinstall the formats without changing their image keys.
@@ -99,9 +99,9 @@ Restore the window layout before restoring the original mode setting."
                      (lambda (&rest _) (ert-fail "Rebuilt cached caps")))
                     ((symbol-function 'rounded-ui--inline-edge)
                      (lambda (&rest _) (ert-fail "Rebuilt cached edge"))))
-            (rounded-ui--inline-window window "#111111" t nil))
+            (rounded-ui--inline-window window "#111111" t))
           (should (= 64 (hash-table-count rounded-ui--inline-cache)))
-          (rounded-ui--inline-window window "#222222" t nil)
+          (rounded-ui--inline-window window "#222222" t)
           (should (= 2 (hash-table-count rounded-ui--inline-cache))))))))
 
 (ert-deftest rounded-ui-inline-skips-unused-measurements ()
@@ -125,12 +125,12 @@ Restore the window layout before restoring the original mode setting."
                   ((symbol-function 'rounded-ui--capsule-key)
                    (lambda (_window _width _bg _border param &rest _)
                      (push param measured) nil)))
-          (rounded-ui--inline-window window "#ffffff" t nil)
+          (rounded-ui--inline-window window "#ffffff" t)
           (should (equal measured '(header-line-format border)))
           (should (eq (window-parameter window 'mode-line-format) 'none))
           (setq measured nil)
           (set-window-parameter window 'header-line-format 'none)
-          (rounded-ui--inline-window window "#ffffff" t nil)
+          (rounded-ui--inline-window window "#ffffff" t)
           (should-not measured))))))
 
 (defun rounded-ui-test--side-faces (window row &optional sign right-sign)
@@ -584,6 +584,31 @@ Return the faces of the two rules."
           (should line-prefix))
         (rounded-ui-window-mode -1)
         (should (equal (window-margins) margins))))))
+
+(ert-deftest rounded-ui-window-sidebars ()
+  "Outline each side window and restore its original margins and lines."
+  (skip-unless (rounded-ui-test--outline-display-p 65 20))
+  (rounded-ui-test--with-single-window
+    (dolist (side '(left right top bottom))
+      (with-temp-buffer
+        (insert "First\nSecond\nThird\n")
+        (goto-char (point-min))
+        (setq-local header-line-format nil mode-line-format nil)
+        (let ((window (display-buffer-in-side-window
+                       (current-buffer) `((side . ,side) (window-width . 24)
+                                          (window-height . 8)))))
+          (set-window-margins window 1 nil)
+          (rounded-ui-window-mode 1)
+          (rounded-ui-test--wait-for-layout)
+          (should (equal (window-margins window) '(2 . 1)))
+          (rounded-ui-test--side-faces window 0)
+          (should (> (window-header-line-height window) 0))
+          (should (> (window-mode-line-height window) 0))
+          (rounded-ui-window-mode -1)
+          (should (equal (window-margins window) '(1 . nil)))
+          (should-not (window-parameter window 'header-line-format))
+          (should-not (window-parameter window 'mode-line-format))
+          (delete-window window))))))
 
 (ert-deftest rounded-ui-window-tab-margins ()
   "Keep border columns and a pre-existing margin when returning to a tab."

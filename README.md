@@ -40,7 +40,7 @@ omit the other mode's line from `:config`.
 
 ![Corfu candidates and documentation in adjacent child frames](screenshots/compact.png)
 
-`rounded-ui-window-mode` outlines ordinary windows and highlights the active
+`rounded-ui-window-mode` outlines regular and side windows. It highlights the active
 window. It keeps your existing header and mode lines, including custom ones
 such as doom-modeline.
 

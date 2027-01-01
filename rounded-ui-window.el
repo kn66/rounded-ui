@@ -45,7 +45,7 @@ The bottom divider also separates the last window from the minibuffer."
   :group 'rounded-ui)
 
 (defcustom rounded-ui-window-radius 12
-  "Outer corner radius in pixels for ordinary windows."
+  "Outer corner radius in pixels for regular and side windows."
   :type 'natnum :group 'rounded-ui)
 
 (defcustom rounded-ui-header-line-radius 8
@@ -739,11 +739,11 @@ BG and BORDER are the background and outline colors."
                                  :underline nil :height 1))))
     (if (eq side 'left) (cons pad format) (append format (list pad)))))
 
-(defun rounded-ui--inline-window (window bg selected side)
+(defun rounded-ui--inline-window (window bg selected)
   "Decorate header and mode lines in WINDOW on BG.
-SELECTED indicates the frame's selected window.  SIDE marks a side window."
+SELECTED indicates the frame's selected window."
   (let* ((old (gethash window rounded-ui--inline-lines))
-         (eligible (and (not side) (>= (window-total-height window) 4)))
+         (eligible (>= (window-total-height window) 4))
          (previous (gethash window rounded-ui--line-formats))
          (buffer (window-buffer window))
          (formats (cons (buffer-local-value 'header-line-format buffer)
@@ -792,7 +792,7 @@ SELECTED indicates the frame's selected window.  SIDE marks a side window."
       (remhash window rounded-ui--inline-lines))))
 
 (defun rounded-ui--outline-parent-p (frame)
-  "Return non-nil if FRAME can host ordinary window outlines."
+  "Return non-nil if FRAME can host regular and side window outlines."
   (and (not (frame-parent frame))
        (not (eq (frame-parameter frame 'minibuffer) 'only))
        (rounded-ui--svg-supported-p frame)))
@@ -864,16 +864,15 @@ With REFRESH-COLORS, reapply gap colors after a theme change."
         (rounded-ui--sync-gap frame bg refresh-colors)
         (when bg (rounded-ui--sync-side-color frame))
         (dolist (window (window-list frame 'no-minibuf))
-          (let* ((active (eq window selected))
-                 (side (and bg (window-parameter window 'window-side))))
+          (let ((active (eq window selected)))
             (unless (eq active (window-parameter window 'rounded-ui-active))
               (set-window-parameter window 'rounded-ui-active active))
             (rounded-ui--sync-margin-state window)
-            (when bg (rounded-ui--inline-window window bg active side))
+            (when bg (rounded-ui--inline-window window bg active))
             ;; Prefixes are buffer-local, so every view must agree.
             (let* ((buffer (window-buffer window))
                    (entry (assq buffer layouts))
-                   (widths (and bg (not side) (rounded-ui--margin-widths window)))
+                   (widths (and bg (rounded-ui--margin-widths window)))
                    (layout (and widths (cons (frame-char-width frame) (cdr widths)))))
               (when widths (puthash window widths candidates))
               (if entry

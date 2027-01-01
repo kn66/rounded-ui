@@ -30,7 +30,6 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'color)
 (require 'face-remap)
 (require 'svg)
 (require 'rounded-ui-render)
@@ -58,36 +57,19 @@ The bottom divider also separates the last window from the minibuffer."
   :type '(choice (const :tag "Disabled" nil) natnum)
   :group 'rounded-ui)
 
-(defface rounded-ui-window-border-active '((t :inherit minibuffer-prompt))
-  "Foreground color of the selected window's border."
-  :group 'rounded-ui)
-
-(defface rounded-ui-window-border-inactive '((t ()))
-  "Foreground color of unselected window borders.
-If unspecified, mix 25% of the default foreground into the background."
-  :group 'rounded-ui)
-
 (unless (facep 'rounded-ui--inactive-outline)
   (make-face 'rounded-ui--inactive-outline))
 
 (defun rounded-ui--sync-side-color (frame)
   "Resolve the inactive SVG and margin color for FRAME."
-  (let* ((fg (face-foreground 'rounded-ui-window-border-inactive frame t))
-         (color (if fg
-                    (rounded-ui--svg-color fg frame)
-                  (rounded-ui--rgb-hex
-                   (color-blend
-                    (color-name-to-rgb (face-foreground 'default frame) frame)
-                    (color-name-to-rgb (face-background 'default frame) frame)
-                    0.25)))))
+  (let ((color (rounded-ui--border-color frame nil)))
     (unless (equal color (face-foreground 'rounded-ui--inactive-outline frame))
       (set-face-foreground 'rounded-ui--inactive-outline color frame))))
 
 (defun rounded-ui--window-border-color (frame active)
   "Return the outline color on FRAME for a window with selection state ACTIVE."
   (if active
-      (rounded-ui--svg-color
-       (face-foreground 'rounded-ui-window-border-active frame 'default) frame)
+      (rounded-ui--border-color frame t)
     (face-foreground 'rounded-ui--inactive-outline frame)))
 
 (defvar rounded-ui--inline-lines (make-hash-table :test 'eq :weakness 'key)

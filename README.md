@@ -40,9 +40,9 @@ omit the other mode's line from `:config`.
 
 ![Corfu candidates and documentation in adjacent child frames](screenshots/compact.png)
 
-`rounded-ui-window-mode` outlines ordinary windows and highlights the active
-window. It keeps your existing header and mode lines, including custom ones
-such as doom-modeline.
+`rounded-ui-window-mode` outlines regular and side windows and highlights
+the active window. It keeps custom header and mode lines such as
+doom-modeline and preserves indentation in agent-shell chats.
 
 Toggle either mode with `M-x rounded-ui-mode` or `M-x rounded-ui-window-mode`.
 

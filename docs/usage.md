@@ -125,7 +125,10 @@ tabs distinct.
 When the header line is free, `rounded-ui-window-mode` draws an SVG
 edge with rounded corners at the top of the window. The bottom edge
 appears only when the mode line is free. Each edge uses up to 20 pixels
-of vertical space. Side windows and very small windows skip these edges.
+of vertical space. Windows shorter than four lines skip these edges.
+
+Side windows on all four sides of the frame use the same outlines. In a
+fixed-width sidebar, allow two extra columns to keep the same text width.
 
 When a header line or mode line is present, the side borders curve
 around its outer corners. A one-pixel separator divides the line from
@@ -167,10 +170,14 @@ The mode sets `line-prefix` only when it is empty and uses `wrap-prefix`
 only when that is also empty. In Org buffers, the sides follow the
 indentation from `org-indent-mode` and the block markers from `org-modern`
 and `org-modern-indent`.
+
+In `agent-shell-mode`, the borders follow indented messages, prompts and
+wrapped lines. Rounded UI adds window-specific overlays to visible text
+and leaves the transcript and chat overlays unchanged.
+
 Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a
-different character width or right margin width, or belongs to a popup
-or side window.
+different character width or right margin width, or belongs to a popup.
 
 The mode leaves 6 pixels of space inside all four edges of the frame,
 between windows and above the minibuffer. The internal border and window

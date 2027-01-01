@@ -1085,6 +1085,28 @@ Disable Rounded UI and delete FRAME even when an assertion fails."
           (display-buffer-in-side-window bar '((side . right) (window-width . 8)))))
       (should-not (rounded-ui--popup-target frame)))))
 
+(ert-deftest rounded-ui-popup-truncated-menu ()
+  "A delayed neighbor can truncate the last candidate without adding a row."
+  (skip-unless (and (rounded-ui-test--svg-display-p) (> (frame-width) 55)))
+  (rounded-ui-test--with-popup (frame window 20 4)
+    (setq-local mode-line-format nil truncate-lines t)
+    (insert "One\nTwo\nThree\n" (make-string 20 ?x) "\n")
+    (goto-char (point-min))
+    (set-window-buffer window (current-buffer))
+    (set-frame-position frame 0 0)
+    (let ((right (frame-pixel-width frame)))
+      (rounded-ui-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (should (> (frame-pixel-width frame) right))
+      (let ((height (frame-text-height frame)))
+        (rounded-ui-test--with-popup (peer doc 20 4 (visibility . nil))
+          (set-window-buffer doc (current-buffer))
+          (set-frame-position peer right 0)
+          (make-frame-visible peer)
+          (rounded-ui-test--wait-for-layout)
+          (should (= (frame-pixel-width frame) right))
+          (should (= (frame-text-height frame) height)))))))
+
 (ert-deftest rounded-ui-popup-wrap-after-margins ()
   "Keep a fitted line on one row after adding margins."
   (skip-unless (rounded-ui-test--svg-display-p))

@@ -129,6 +129,8 @@ even when `rounded-ui-window-mode` is off.
 With window outlines enabled and no frame padding, the window's top
 border forms the selected tab's bottom edge. If you add padding or
 disable window outlines, the selected tab draws its own bottom edge.
+While the minibuffer has focus, the selected tab uses the inactive
+window border color. Its text and background stay the same.
 
 ## Rounded windows
 

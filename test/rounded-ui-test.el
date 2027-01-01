@@ -232,6 +232,29 @@
         (set-face-attribute face frame attr value))
       (rounded-ui-mode (if enabled 1 -1)))))
 
+(ert-deftest rounded-ui-tab-minibuffer-focus ()
+  "Dim the current tab's border during minibuffer input and restore it on exit."
+  (skip-unless (rounded-ui-test--svg-display-p))
+  (let ((rounded-ui-window-mode t)
+        (frame (selected-frame))
+        (items '((current-tab menu-item "Edit")))
+        during)
+    (cl-letf (((symbol-function 'frame-internal-border-width)
+               (lambda (&optional _frame) 0)))
+      (cl-flet ((style ()
+                  (let ((label (nth 2 (car (rounded-ui--format-tab items)))))
+                    (get-text-property 1 'face label))))
+        (let ((before (style)))
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (setq during (style)
+                      unread-command-events (list 13)))
+            (read-from-minibuffer "Switch to: "))
+          (should (equal (plist-get before :overline) (rounded-ui--border-color frame t)))
+          (should (equal (plist-get during :overline) (rounded-ui--border-color frame nil)))
+          (should (equal (plist-get before :background) (plist-get during :background)))
+          (should (equal before (style))))))))
+
 (ert-deftest rounded-ui-tab-shared-border ()
   "Share only the selected tab's bottom edge with an adjacent window."
   (skip-unless (rounded-ui-test--svg-display-p))

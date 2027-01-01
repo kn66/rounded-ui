@@ -133,21 +133,27 @@ If unspecified, mix 25% of the default foreground into the background."
 
 ;;; Border rendering
 
+(defcustom rounded-ui-tab-corners 'all
+  "Which corners to round on tab bar tabs."
+  :type '(choice (const :tag "All four corners" all)
+                 (const :tag "Top corners only" top))
+  :group 'rounded-ui)
+
 (defun rounded-ui--cap (height radius fill face right &optional stroke top)
   "Return a display string for a rounded end with color FILL on FACE.
 HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
 non-nil, or the left end otherwise.  STROKE sets the outline color.
-TOP rounds only the upper corner.  For tabs, it is `open' or
-`closed' for a square bottom edge, or nil for a rounded bottom."
+TOP draws a header line or leaves the bottom of a tab open."
   (let ((svg (svg-create radius height))
         (x (if right (- radius) 0)))
     (if (eq face 'tab-bar)
-        (let* ((inset (if stroke 0.5 0))
+        (let* ((square (eq rounded-ui-tab-corners 'top))
+               (inset (if stroke 0.5 0))
                (corner (- radius inset)))
           (svg-rectangle svg (+ x inset) inset (* 2 corner)
-                         (if top (+ height radius) (- height (* 2 inset)))
+                         (if square (+ height radius) (- height (* 2 inset)))
                          :rx corner :ry corner :fill fill :stroke (or stroke "none"))
-          (when (and stroke (eq top 'closed))
+          (when (and square stroke (not top))
             (svg-rectangle svg 0 (1- height) radius 1 :fill stroke)))
       (let ((corner (- radius 0.5)))
         (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))

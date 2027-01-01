@@ -276,11 +276,12 @@
         (should (plist-get (style 'current-tab) :box))))))
 
 (ert-deftest rounded-ui-tab-corner-shapes ()
-  "Square both tabs' lower corners only when they touch window outlines."
+  "Use the configured corners on both tabs regardless of window spacing."
   (skip-unless (rounded-ui-test--svg-display-p))
   (let ((items '((current-tab menu-item "Edit") (tab-2 menu-item "Help"))))
-    (pcase-dolist (`(,rounded-ui-window-mode ,gap ,joined)
-                   '((t 0 t) (t 6 nil) (nil 0 nil)))
+    (pcase-dolist (`(,rounded-ui-window-mode ,gap ,rounded-ui-tab-corners)
+                   '((t 0 all) (t 6 all) (nil 0 all)
+                     (t 0 top) (t 6 top) (nil 0 top)))
       (cl-letf (((symbol-function 'frame-internal-border-width)
                  (lambda (&optional _frame) gap)))
         (dolist (item (rounded-ui--format-tab items))
@@ -288,10 +289,12 @@
             (dolist (i (list 0 (1- (length label))))
               (let* ((image (get-text-property i 'display label))
                      (svg (plist-get (cdr image) :data)))
-                (should (string-match "<rect[^>]* height=\"\\([0-9.]+\\)\"" svg))
-                (should (eq (> (string-to-number (match-string 1 svg))
-                               (frame-char-height))
-                            joined))))))))))
+                (should (string-match (concat "<svg[^>]* height=\"\\([0-9.]+\\)\"[^>]*>"
+                                              "<rect[^>]* height=\"\\([0-9.]+\\)\"")
+                                      svg))
+                (should (eq (> (string-to-number (match-string 2 svg))
+                               (string-to-number (match-string 1 svg)))
+                            (eq rounded-ui-tab-corners 'top)))))))))))
 
 (ert-deftest rounded-ui-auto-width-fits-tab-bar ()
   "Fit rounded tabs and the add button within the frame at automatic width."

@@ -139,11 +139,13 @@ If unspecified, mix 25% of the default foreground into the background."
                  (const :tag "Top corners only" top))
   :group 'rounded-ui)
 
-(defun rounded-ui--cap (height radius fill face right stroke &optional top)
+(defun rounded-ui--cap (height radius fill face right stroke
+                               &optional top no-divider)
   "Return a display string for a rounded end with color FILL on FACE.
 HEIGHT and RADIUS are in pixels.  Draw the right end if RIGHT is
 non-nil, or the left end otherwise.  STROKE sets the outline color.
-TOP draws a header line or leaves the bottom of a tab open."
+TOP draws a header line or leaves the bottom of a tab open.
+NO-DIVIDER omits the rule between a header or mode line and the buffer."
   (let ((svg (svg-create radius height))
         (x (if right (- radius) 0))
         (corner (- radius 0.5)))
@@ -157,15 +159,18 @@ TOP draws a header line or leaves the bottom of a tab open."
       (svg-rectangle svg (+ x 0.5) (if top 0.5 (- radius))
                      (* 2 corner) (+ height corner)
                      :rx corner :ry corner :fill fill :stroke stroke)
-      (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke))
+      (unless no-divider
+        (svg-rectangle svg 0 (if top (1- height) 0) radius 1 :fill stroke)))
     (propertize " " 'face face
                 'display (svg-image svg :ascent 'center :scale 1))))
 
-(defun rounded-ui--caps (height radius fill face stroke &optional top)
+(defun rounded-ui--caps (height radius fill face stroke
+                                &optional top no-divider)
   "Return the (LEFT . RIGHT) pair of rounded ends for a tab, header or mode line.
-Pass HEIGHT, RADIUS, FILL, FACE, STROKE and TOP to `rounded-ui--cap'."
-  (cons (rounded-ui--cap height radius fill face nil stroke top)
-        (rounded-ui--cap height radius fill face t stroke top)))
+Pass HEIGHT, RADIUS, FILL, FACE, STROKE, TOP and NO-DIVIDER to
+`rounded-ui--cap'."
+  (cons (rounded-ui--cap height radius fill face nil stroke top no-divider)
+        (rounded-ui--cap height radius fill face t stroke top no-divider)))
 
 (cl-defstruct rounded-ui--geometry
   "Pixel dimensions and colors used to draw a window border.

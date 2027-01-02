@@ -1617,6 +1617,34 @@ Return the faces of the two rules."
           (should-not (window-parameter nil 'header-line-format))
           (should (window-parameter nil 'mode-line-format)))))))
 
+(ert-deftest rounded-ui-header-line-divider ()
+  "Omit the rule below header lines on request, leaving mode lines alone."
+  (skip-unless (rounded-ui-test--outline-display-p))
+  (let ((rounded-ui--inline-cache (make-hash-table :test 'equal))
+        (args (list (selected-frame) 'default "#111111" 400 10 30 8
+                    "#000000" "#ff0000" nil))
+        mode-lines)
+    (dolist (rounded-ui-header-line-divider '(t nil))
+      (pcase-let* ((`(,left ,_ ,gap ,right)
+                    (apply #'rounded-ui--capsule
+                           (append args '(header-line-format))))
+                   (face (get-text-property 0 'face gap)))
+        (should (eq rounded-ui-header-line-divider
+                    (and (plist-get face :box) t)))
+        (should (equal (plist-get face :overline)
+                       (unless rounded-ui-header-line-divider "#ff0000")))
+        (dolist (cap (list left right))
+          (should (eq rounded-ui-header-line-divider
+                      (and (string-search
+                            "y=\"29\""
+                            (plist-get (cdr (get-text-property 0 'display cap))
+                                       :data))
+                           t)))))
+      (push (prin1-to-string (apply #'rounded-ui--capsule
+                                    (append args '(mode-line-format))))
+            mode-lines))
+    (should (equal (car mode-lines) (cadr mode-lines)))))
+
 (ert-deftest rounded-ui-inline-preserves-package-formats ()
   "Leave existing window and buffer formats intact, including late changes."
   (skip-unless (rounded-ui-test--outline-display-p))

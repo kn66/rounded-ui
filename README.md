@@ -83,6 +83,7 @@ Window spacing is independent of this setting.
 | `rounded-ui-window-gap` | `6` | Frame padding and window gaps in pixels, or `nil` to keep existing settings |
 | `rounded-ui-window-radius` | `12` | Corner radius, limited by space |
 | `rounded-ui-header-line-radius` | `8` | Header line radius, capped at half its height |
+| `rounded-ui-header-line-divider` | `t` | Draw a line between the header line and the buffer |
 | `rounded-ui-mode-line-radius` | `8` | Mode line radius, capped at half its height |
 
 Borders follow your theme. See [colors](docs/usage.md#colors) to customize the faces.

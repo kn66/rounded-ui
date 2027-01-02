@@ -52,6 +52,12 @@ The bottom divider also separates the last window from the minibuffer."
   :type '(choice (const :tag "Disabled" nil) natnum)
   :group 'rounded-ui)
 
+(defcustom rounded-ui-header-line-divider t
+  "Non-nil means draw a one-pixel line between header lines and the buffer.
+Header lines left alone by `rounded-ui-header-line-radius' are unaffected."
+  :type 'boolean
+  :group 'rounded-ui)
+
 (defcustom rounded-ui-mode-line-radius 8
   "Bottom corner radius for mode lines in pixels, or nil to leave them alone."
   :type '(choice (const :tag "Disabled" nil) natnum)
@@ -736,14 +742,19 @@ CHAR-WIDTH bounds the text.  HEIGHT, RADIUS, BG and BACKGROUND describe
 the caps on FRAME.  STROKE colors the outline.  STANDARD uses BACKGROUND
 for all fields."
   (let* ((fill (rounded-ui--svg-color background frame))
-         (key (list 'caps param height radius bg fill stroke))
-         (rules (list :overline nil :underline nil
-                      :box (list :line-width '(0 . -1) :color stroke)))
+         (header (eq param 'header-line-format))
+         (no-divider (and header (not rounded-ui-header-line-divider)))
+         (key (list 'caps param height radius bg fill stroke no-divider))
+         ;; A box draws both rules, so use an overline for the top one alone.
+         (rules (if no-divider
+                    (list :overline stroke :underline nil :box nil)
+                  (list :overline nil :underline nil
+                        :box (list :line-width '(0 . -1) :color stroke))))
          (body (cl-list* :background fill rules))
          (caps (rounded-ui--cached-images key
                  (let ((face (list :background bg :box nil :overline nil :underline nil)))
                    (rounded-ui--caps height radius fill face stroke
-                                     (eq param 'header-line-format)))))
+                                     header no-divider))))
          (columns (/ (- width (* 2 radius)) char-width))
          (gap (propertize " " 'face body
                           'display `(space :align-to (+ left-margin (,(- width radius)))))))

@@ -184,7 +184,9 @@ and `org-modern-indent`.
 
 In `agent-shell-mode`, the borders follow indented messages, prompts and
 wrapped lines. Rounded UI adds window-specific overlays to visible text
-and leaves the transcript and chat overlays unchanged.
+and leaves the transcript and chat overlays unchanged. Dired buffers get
+the same treatment, so the borders follow subtrees inserted by
+`dired-subtree`.
 
 Windows showing the same buffer share their prefixes. They can have
 different fringe widths. The mode skips the sides if a view has a

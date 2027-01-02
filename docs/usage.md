@@ -144,6 +144,8 @@ fixed-width sidebar, allow two extra columns to keep the same text width.
 When a header line or mode line is present, the side borders curve
 around its outer corners. A one-pixel separator divides the line from
 the buffer. Both use the active or inactive window border color.
+Set `rounded-ui-header-line-divider` to `nil` before enabling the mode to
+remove the separator below header lines.
 The mode keeps the buffer's `header-line-format` and `mode-line-format`
 intact, including segment colors, images, and mouse bindings.
 Custom mode lines such as doom-modeline and moody need no integration code.

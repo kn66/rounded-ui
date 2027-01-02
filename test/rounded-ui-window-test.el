@@ -1,6 +1,6 @@
 ;;; rounded-ui-window-test.el --- Outline tests -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 kn66
+;; Copyright (C) 2027 kn66
 
 ;; Author: kn66 <kn66@users.noreply.github.com>
 ;; Assisted-by: Codex:gpt-6

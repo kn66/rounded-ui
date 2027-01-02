@@ -199,6 +199,38 @@ Return the faces of the two rules."
           (should (equal "  " (get-text-property reply 'line-prefix)))
           (should (equal "    " (get-text-property reply 'wrap-prefix))))))))
 
+;; `dired-subtree' puts one indent overlay over all lines of a subtree.
+(ert-deftest rounded-ui-window-dired-subtree-prefixes ()
+  "Keep both borders beside nested Dired subtrees."
+  (skip-unless (rounded-ui-test--outline-display-p 50 14))
+  (rounded-ui-test--with-single-window
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local major-mode 'dired-mode truncate-lines t)
+      (insert "audio\nalbum\nsong\nother\nvideo\n")
+      (rounded-ui-window-mode 1)
+      (rounded-ui-test--wait-for-layout)
+      (let* ((line (lambda (n) (goto-char (point-min)) (pos-bol (1+ n))))
+             (outer (make-overlay (funcall line 1) (funcall line 4)))
+             (inner (make-overlay (funcall line 2) (funcall line 3)))
+             (window (selected-window))
+             (check (lambda (columns)
+                      (rounded-ui-test--wait-for-layout)
+                      (cl-loop for column in columns for row from 0
+                               do (rounded-ui-test--side-faces window row)
+                               (should (= (car (posn-x-y (posn-at-point (funcall line row))))
+                                          (* column (frame-char-width))))))))
+        (overlay-put outer 'line-prefix "  ")
+        (overlay-put inner 'line-prefix "    ")
+        (goto-char (point-min))
+        (funcall check '(0 2 4 2 0))
+        (delete-overlay inner)
+        (funcall check '(0 2 2 2 0))
+        (delete-overlay outer)
+        (funcall check '(0 0 0 0 0))
+        (rounded-ui-window-mode -1)
+        (should-not (overlays-in (point-min) (point-max)))))))
+
 (ert-deftest rounded-ui-inline-org-indent ()
   "Keep both margin rules and Org indentation visible across edits."
   (skip-unless (rounded-ui-test--outline-display-p))
